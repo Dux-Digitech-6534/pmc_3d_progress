@@ -137,7 +137,7 @@ export function Dashboard() {
         </div>
         {model && (
           <div className="dash-ring-wrap">
-            <div className="dash-ring" style={{ ['--p' as string]: donePct }} title={`Project progress by quantity — approved work of each work against its planned quantity, weighted: ${weightText}`}>
+            <div className="dash-ring" style={{ ['--p' as string]: donePct }} title={`Project progress by quantity — approved work of each work against its total quantity in the BOQ, weighted: ${weightText}`}>
               <div className="dash-ring-inner">
                 <b>
                   <CountUp value={donePct} />%
@@ -260,7 +260,7 @@ export function Dashboard() {
             <div className="dash-card-head">
               <div>
                 <h2>Activity progress</h2>
-                <p>Each activity in its own unit (kg, m², m³) — approved work against the planned quantity.</p>
+                <p>Each activity in its own unit (kg, m², m³) — approved work against the total quantity in the BOQ.</p>
                 {progress.percent !== null && (
                   <p className="dash-weights">
                     <b>Project {progress.percent}% complete</b> = weighted average of the works below ({weightText}).
@@ -286,7 +286,7 @@ export function Dashboard() {
                     </div>
                     <div className="dash-act-figs">
                       <div>
-                        <span>Planned</span>
+                        <span>Total (BOQ)</span>
                         <b>{formatQty(s.planned, unit)}</b>
                       </div>
                       <div>
