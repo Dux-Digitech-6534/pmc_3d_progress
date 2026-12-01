@@ -237,7 +237,7 @@ export function WorkDoneForm({
         storedPhotos.current.set(f, meta);
         stored.push(meta);
       }
-      const liftText = allColumns && lift > 0 ? `Lift ${lift} of ${lifts} (${pct}%)` : '';
+      const liftText = allColumns && lift > 0 ? `Column part ${lift} of ${lifts} (${pct}% of the height)` : '';
       const baseNote = [liftText, remarks.trim()].filter(Boolean).join(' — ') || `${pct}% done`;
       for (const plan of plans) {
         if (!plan.recording.length) continue;
@@ -358,13 +358,13 @@ export function WorkDoneForm({
           {kind === 'done' && allColumns && (
             <div className="wd-lift" role="group" aria-label="How much of the column">
               <div className="wd-lift-head">
-                <b>Column done up to</b>
+                <b>How much of each column is done?</b>
                 <label>
-                  Cast in
-                  <select value={lifts} onChange={(e) => (setLifts(Number(e.target.value)), setLift(0))} aria-label="Number of lifts">
+                  Each column is poured in
+                  <select value={lifts} onChange={(e) => (setLifts(Number(e.target.value)), setLift(0))} aria-label="Parts (lifts) each column is poured in">
                     {[2, 3, 4].map((n) => (
                       <option key={n} value={n}>
-                        {n} lifts
+                        {n} parts
                       </option>
                     ))}
                   </select>
@@ -373,15 +373,23 @@ export function WorkDoneForm({
               <div className="wd-lift-btns">
                 {Array.from({ length: lifts - 1 }, (_, i) => i + 1).map((n) => (
                   <button type="button" key={n} className={`wd-lift-btn ${lift === n ? 'on' : ''}`} onClick={() => setLift(n)}>
-                    <b>Lift {n}</b>
-                    <small>{Math.round((n / lifts) * 100)}%</small>
+                    <b>
+                      Part {n} of {lifts}
+                    </b>
+                    <small>{Math.round((n / lifts) * 100)}% of the height</small>
                   </button>
                 ))}
                 <button type="button" className={`wd-lift-btn ${lift === 0 ? 'on' : ''}`} onClick={() => setLift(0)}>
                   <b>Full column</b>
-                  <small>100%</small>
+                  <small>100% of the height</small>
                 </button>
               </div>
+              <p className="wd-lift-note">
+                {elements.length === 1
+                  ? 'For the selected column.'
+                  : `The same for all ${elements.length} selected columns.`}{' '}
+                Work already marked on a column is not counted again.
+              </p>
             </div>
           )}
           <label className="wd-date">
