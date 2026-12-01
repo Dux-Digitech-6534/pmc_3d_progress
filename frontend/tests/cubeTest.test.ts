@@ -19,5 +19,6 @@ describe('concrete cube number and slump', () => {
     expect(cubeErrors('', '3')).toEqual(['Enter the slump (mm) of the concrete.']);
     expect(cubeErrors('75', '3')).toEqual([]);
     expect(cubeErrors('500', '0')).toHaveLength(2);
+    expect(cubeErrors('75', '')).toEqual(['Enter how many test cubes were made from this pour (usually 3).']);
   });
 });

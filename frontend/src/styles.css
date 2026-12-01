@@ -5451,3 +5451,11 @@ input[type='radio'] {
 .wd-lift-btn small {
   text-align: center;
 }
+.wd-lift-parts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+  font-size: 13px;
+}

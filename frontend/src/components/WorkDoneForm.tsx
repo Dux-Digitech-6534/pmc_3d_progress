@@ -37,12 +37,16 @@ export function WorkDoneForm({
   const [kind, setKind] = useState<'started' | 'done'>('done');
   // meeting 21-11, columns length-wise: a column is cast in lifts; "Lift 1 of 2" marks it 50 % done
   const allColumns = elements.length > 0 && elements.every((el) => el.type === 'column');
-  const [lifts, setLifts] = useState(2);
-  const [lift, setLift] = useState(0); // 0 = full column
-  const percent = allColumns && lift > 0 ? String(Math.round((lift / lifts) * 1000) / 10) : '100';
+  // Full column by default; the parts are asked only when the user says part of the height is done
+  // (01-12: a pre-set "2 parts" read like "2 columns")
+  const [byParts, setByParts] = useState(false);
+  const [lifts, setLifts] = useState(0); // 0 = not chosen yet
+  const [lift, setLift] = useState(0); // 0 = no part chosen
+  const partial = allColumns && byParts;
+  const percent = partial ? (lifts > 0 && lift > 0 ? String(Math.round((lift / lifts) * 1000) / 10) : '') : '100';
   // meeting 21-11, cube test: concreting gets a cube number from the system, with the slump
   const [slump, setSlump] = useState('');
-  const [cubes, setCubes] = useState('3');
+  const [cubes, setCubes] = useState(''); // typed by site (usually 3); no pre-set number that reads like the selection
   const { data: planning } = usePlanning();
   const [date, setDate] = useState(todayISO());
   const [remarks, setRemarks] = useState('');
@@ -57,6 +61,8 @@ export function WorkDoneForm({
   useEffect(() => {
     // Selection changed: start the ticks again (with the planned work ticked when chosen from Today's plan).
     setTicked(startWith && startWith.ids === ids ? new Set([startWith.code]) : new Set());
+    setByParts(false);
+    setLifts(0);
     setLift(0);
     setErrors([]);
     requestIds.current.clear();
@@ -165,12 +171,14 @@ export function WorkDoneForm({
         out.push('Already started — the selected work has begun on all these elements. When it is finished, choose Completed 100%.');
       return out;
     }
-    if (!pctOk) errs.push('Work done must be between 1 and 100 %.');
+    if (partial && lifts === 0) errs.push('Choose in how many parts each column is poured.');
+    else if (partial && lift === 0) errs.push('Choose up to which part the columns are done.');
+    else if (!pctOk) errs.push('Work done must be between 1 and 100 %.');
     else if (ticked.size && !plans.some((p) => p.recording.length)) errs.push(`Nothing new to record — the selected work is already marked ${pct}% or more.`);
     if (remarks.length > 400) errs.push('Remarks must be 400 characters or fewer.');
     if (concreting) errs.push(...cubeErrors(slump, cubes));
     return errs;
-  }, [date, ticked, pctOk, pct, plans, remarks, outOfOrder, orderOk, kind, toStart, concreting, slump, cubes]);
+  }, [date, ticked, pctOk, pct, plans, remarks, outOfOrder, orderOk, kind, toStart, concreting, slump, cubes, partial, lifts, lift]);
 
   function toggle(code: string) {
     setTicked((t) => {
@@ -237,7 +245,7 @@ export function WorkDoneForm({
         storedPhotos.current.set(f, meta);
         stored.push(meta);
       }
-      const liftText = allColumns && lift > 0 ? `Column part ${lift} of ${lifts} (${pct}% of the height)` : '';
+      const liftText = partial && lift > 0 && lifts > 0 ? `Column part ${lift} of ${lifts} (${pct}% of the height)` : '';
       const baseNote = [liftText, remarks.trim()].filter(Boolean).join(' — ') || `${pct}% done`;
       for (const plan of plans) {
         if (!plan.recording.length) continue;
@@ -358,38 +366,48 @@ export function WorkDoneForm({
           {kind === 'done' && allColumns && (
             <div className="wd-lift" role="group" aria-label="How much of the column">
               <div className="wd-lift-head">
-                <b>How much of each column is done?</b>
-                <label>
-                  Each column is poured in
-                  <select value={lifts} onChange={(e) => (setLifts(Number(e.target.value)), setLift(0))} aria-label="Parts (lifts) each column is poured in">
-                    {[2, 3, 4].map((n) => (
-                      <option key={n} value={n}>
-                        {n} parts
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                <b>How much of {elements.length === 1 ? 'the column' : 'each column'} is done?</b>
               </div>
               <div className="wd-lift-btns">
-                {Array.from({ length: lifts - 1 }, (_, i) => i + 1).map((n) => (
-                  <button type="button" key={n} className={`wd-lift-btn ${lift === n ? 'on' : ''}`} onClick={() => setLift(n)}>
-                    <b>
-                      Part {n} of {lifts}
-                    </b>
-                    <small>{Math.round((n / lifts) * 100)}% of the height</small>
-                  </button>
-                ))}
-                <button type="button" className={`wd-lift-btn ${lift === 0 ? 'on' : ''}`} onClick={() => setLift(0)}>
+                <button type="button" className={`wd-lift-btn ${!byParts ? 'on' : ''}`} onClick={() => (setByParts(false), setLifts(0), setLift(0))}>
                   <b>Full column</b>
-                  <small>100% of the height</small>
+                  <small>Full height done</small>
+                </button>
+                <button type="button" className={`wd-lift-btn ${byParts ? 'on' : ''}`} onClick={() => setByParts(true)}>
+                  <b>Only part of the height</b>
+                  <small>Poured in parts (lifts)</small>
                 </button>
               </div>
-              <p className="wd-lift-note">
-                {elements.length === 1
-                  ? 'For the selected column.'
-                  : `The same for all ${elements.length} selected columns.`}{' '}
-                Work already marked on a column is not counted again.
-              </p>
+              {byParts && (
+                <>
+                  <label className="wd-lift-parts">
+                    The column is poured in
+                    <select value={lifts} onChange={(e) => (setLifts(Number(e.target.value)), setLift(0))} aria-label="Parts (lifts) the column is poured in">
+                      <option value={0}>— choose —</option>
+                      {[2, 3, 4].map((n) => (
+                        <option key={n} value={n}>
+                          {n} parts (lifts)
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  {lifts > 0 && (
+                    <div className="wd-lift-btns">
+                      {Array.from({ length: lifts - 1 }, (_, i) => i + 1).map((n) => (
+                        <button type="button" key={n} className={`wd-lift-btn ${lift === n ? 'on' : ''}`} onClick={() => setLift(n)}>
+                          <b>Up to part {n}</b>
+                          <small>{Math.round((n / lifts) * 100)}% of the height</small>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </>
+              )}
+              {elements.length > 1 && (
+                <p className="wd-lift-note">
+                  Applies to each of the {elements.length} selected columns. Work already marked on a column is not counted again.
+                </p>
+              )}
             </div>
           )}
           <label className="wd-date">
@@ -432,8 +450,8 @@ export function WorkDoneForm({
                   <input type="number" inputMode="numeric" min={1} max={300} value={slump} onChange={(e) => setSlump(e.target.value)} placeholder="e.g. 75" />
                 </label>
                 <label>
-                  Cubes taken
-                  <input type="number" inputMode="numeric" min={1} max={30} value={cubes} onChange={(e) => setCubes(e.target.value)} />
+                  Test cubes made from this pour *
+                  <input type="number" inputMode="numeric" min={1} max={30} value={cubes} onChange={(e) => setCubes(e.target.value)} placeholder="usually 3" />
                 </label>
               </div>
             </div>

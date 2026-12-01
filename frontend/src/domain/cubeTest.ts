@@ -43,6 +43,7 @@ export function cubeErrors(slump: string, cubes: string): string[] {
   if (slump.trim() === '') out.push('Enter the slump (mm) of the concrete.');
   else if (!Number.isFinite(s) || s <= 0 || s > 300) out.push('Slump must be between 1 and 300 mm.');
   const c = Number(cubes);
-  if (!Number.isInteger(c) || c < 1 || c > 30) out.push('Number of cubes must be a whole number from 1 to 30.');
+  if (cubes.trim() === '') out.push('Enter how many test cubes were made from this pour (usually 3).');
+  else if (!Number.isInteger(c) || c < 1 || c > 30) out.push('Number of cubes must be a whole number from 1 to 30.');
   return out;
 }
