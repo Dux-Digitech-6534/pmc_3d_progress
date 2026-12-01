@@ -245,7 +245,7 @@ export function WorkDoneForm({
         storedPhotos.current.set(f, meta);
         stored.push(meta);
       }
-      const liftText = partial && lift > 0 && lifts > 0 ? `Column part ${lift} of ${lifts} (${pct}% of the height)` : '';
+      const liftText = partial && lift > 0 && lifts > 0 ? `Column: ${lift} of ${lifts} parts poured (${pct}% of the height)` : '';
       const baseNote = [liftText, remarks.trim()].filter(Boolean).join(' — ') || `${pct}% done`;
       for (const plan of plans) {
         if (!plan.recording.length) continue;
@@ -392,14 +392,36 @@ export function WorkDoneForm({
                     </select>
                   </label>
                   {lifts > 0 && (
-                    <div className="wd-lift-btns">
-                      {Array.from({ length: lifts - 1 }, (_, i) => i + 1).map((n) => (
-                        <button type="button" key={n} className={`wd-lift-btn ${lift === n ? 'on' : ''}`} onClick={() => setLift(n)}>
-                          <b>Up to part {n}</b>
-                          <small>{Math.round((n / lifts) * 100)}% of the height</small>
-                        </button>
-                      ))}
-                    </div>
+                    <>
+                      <p className="wd-lift-note">Tap the highest part that is poured — the parts below it count as done.</p>
+                      {/* a small column drawn in its parts, top part first; the poured parts turn green */}
+                      <div className="wd-lift-col" role="radiogroup" aria-label="Parts poured">
+                        {Array.from({ length: lifts }, (_, i) => lifts - i).map((n) => (
+                          <button
+                            type="button"
+                            key={n}
+                            role="radio"
+                            aria-checked={lift === n}
+                            className={`wd-lift-seg ${lift > 0 && n <= lift ? 'done' : ''} ${lift === n ? 'on' : ''}`}
+                            onClick={() => setLift(n)}
+                          >
+                            <span className="wd-seg-block" aria-hidden />
+                            <span className="wd-seg-text">
+                              <b>
+                                {n} of {lifts} parts poured
+                              </b>
+                              <small>
+                                {Math.round((n / lifts) * 100)}% of the height{n === lifts ? ' — full column' : ''}
+                              </small>
+                            </span>
+                          </button>
+                        ))}
+                        <div className="wd-seg-base" aria-hidden>
+                          <span />
+                          Footing
+                        </div>
+                      </div>
+                    </>
                   )}
                 </>
               )}
