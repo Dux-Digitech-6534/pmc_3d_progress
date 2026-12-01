@@ -171,9 +171,10 @@ export function formatQty(n: number | null | undefined, unit?: string) {
 /**
  * Weightage of each work in the project progress % (meeting 21-11: "percentage from total quantity and
  * executed quantity"). Works are in different units (kg, m², m³), so each work's own % (approved ÷
- * planned) is weighted. Works not listed weigh 10.
+ * planned) is averaged. User 01-12: every work gets an equal share (6 works = 16.7 % each), so no
+ * work is listed here; a weight added here would make that work count more.
  */
-export const PROGRESS_WEIGHTS: Record<string, number> = { CONC: 40, REINF: 25, SHUT: 15, BRICK: 10, PLAST: 10 };
+export const PROGRESS_WEIGHTS: Record<string, number> = {};
 const DEFAULT_WEIGHT = 10;
 
 export interface ProjectProgress {
