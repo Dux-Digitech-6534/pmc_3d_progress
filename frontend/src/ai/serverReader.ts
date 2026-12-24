@@ -26,13 +26,26 @@ const wait = (ms: number, signal?: AbortSignal) =>
     });
   });
 
-export async function readDrawingsOnServer(drawingIds: string[], signal?: AbortSignal, hint?: string): Promise<DrawingReadResult> {
+/** Queue a reading; it goes on in the background on the server even when the page is closed. model: one of ai.sketch_models. */
+export async function startReading(drawingIds: string[], hint?: string, model?: string): Promise<string> {
   if (!drawingIds.length) throw new Error('Upload at least one drawing first.');
-  const { readingId } = await call<{ readingId: string }>('ai.start_reading', { drawing_ids: drawingIds, hint: hint?.trim() || null });
-  const started = Date.now();
+  const { readingId } = await call<{ readingId: string }>('ai.start_reading', { drawing_ids: drawingIds, hint: hint?.trim() || null, ...(model ? { model } : {}) });
+  return readingId;
+}
+
+/** Wait for a queued reading. A few lost requests in a row (phone asleep, weak network) do not end the wait. */
+export async function waitForReading(readingId: string, signal?: AbortSignal, started = Date.now()): Promise<DrawingReadResult> {
+  let lost = 0;
   while (Date.now() - started < GIVE_UP_MS) {
     await wait(POLL_MS, signal);
-    const state = await call<ReadingState>('ai.get_reading', { reading_id: readingId }, 'GET');
+    let state: ReadingState;
+    try {
+      state = await call<ReadingState>('ai.get_reading', { reading_id: readingId }, 'GET');
+      lost = 0;
+    } catch (e) {
+      if (++lost >= 5) throw e;
+      continue;
+    }
     if (state.status === 'error') throw new Error(state.error ?? 'The drawing was not read.');
     if (state.status === 'done') {
       const parsed = DrawingReadingSchema.safeParse(withReadingDefaults(state.reading));
@@ -42,3 +55,16 @@ export async function readDrawingsOnServer(drawingIds: string[], signal?: AbortS
   }
   throw new Error('The AI reading is taking too long. Check that the server background workers are running, then try again.');
 }
+
+export async function readDrawingsOnServer(drawingIds: string[], signal?: AbortSignal, hint?: string): Promise<DrawingReadResult> {
+  return waitForReading(await startReading(drawingIds, hint), signal);
+}
+
+export interface SketchModel {
+  id: string;
+  label: string;
+  note: string;
+  /** Its API key is in PMC Settings. */
+  available: boolean;
+}
+export const listSketchModels = () => call<SketchModel[]>('ai.sketch_models', {}, 'GET');

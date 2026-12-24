@@ -312,6 +312,8 @@ export interface SessionInfo {
   fullName: string;
   roles: Role[];
   aiConfigured: boolean;
+  /** The Sketch to 3D page is switched on for this site (on trial). */
+  sketchTo3d?: boolean;
   /** ERPNext installed on the site; absent on older servers (then taken as installed). */
   erp?: boolean;
 }

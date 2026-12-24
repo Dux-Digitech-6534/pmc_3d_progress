@@ -23,6 +23,17 @@ from pmc_3d_progress.api import _parse, _require_modeller, _throw
 DEFAULT_MODEL = "claude-opus-5-5"
 DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
 GEMINI = "Google Gemini"
+CLAUDE = "Anthropic Claude"
+# Offered on the Sketch to 3D page, best first (test results: docs/SKETCH_AI_TEST.md).
+SKETCH_MODELS = [
+	{"id": "gemini-3.6-flash", "label": "Gemini 3.6 Flash", "note": "Most accurate in our test, about 1 minute"},
+	{"id": "gemini-3.5-flash", "label": "Gemini 3.5 Flash", "note": "Nearly as accurate, about 30 seconds"},
+	{"id": "gemini-helium", "label": "Gemini Helium", "note": "Accurate, 1 to 4 minutes"},
+	{"id": "gemini-4-hydrogen", "label": "Gemini 4 Hydrogen", "note": "Accurate, sometimes busy"},
+	{"id": "gemini-3.8-flash", "label": "Gemini 3.8 Flash", "note": "Often busy, can take 4 minutes or more"},
+	{"id": "claude-opus-5-6", "label": "Claude Opus 5.6", "note": "Not tested yet"},
+	{"id": "claude-sonnet-5-6", "label": "Claude Sonnet 5.6", "note": "Not tested yet"},
+]
 MAX_REQUEST_BYTES = 30 * 1024 * 1024  # API request limit is 32 MB; keep headroom
 MAX_GEMINI_REQUEST_BYTES = 19 * 1024 * 1024  # Gemini inline data limit is 20 MB per request
 RETRY_SECONDS = (10, 30)
@@ -78,7 +89,7 @@ def _settings():
 	if (s.ai_provider or GEMINI) == GEMINI:
 		return GEMINI, s.get_password("gemini_api_key", raise_exception=False), (s.gemini_model or DEFAULT_GEMINI_MODEL).strip(), None
 	return (
-		"Anthropic Claude",
+		CLAUDE,
 		s.get_password("anthropic_api_key", raise_exception=False),
 		(s.ai_model or DEFAULT_MODEL).strip(),
 		s.ai_effort or "high",
@@ -89,9 +100,36 @@ def is_configured():
 	return bool(_settings()[1])
 
 
+def sketch_enabled():
+	"""The "Sketch to 3D" page is on trial: shown only on sites with "pmc_sketch_to_3d": 1 in site_config."""
+	return bool(frappe.conf.get("pmc_sketch_to_3d"))
+
+
+def _settings_for(model=None):
+	"""_settings(), or the same for the one of SKETCH_MODELS picked on the Sketch to 3D page."""
+	if not model:
+		return _settings()
+	if model not in {m["id"] for m in SKETCH_MODELS}:
+		_throw("That AI model is not available here. Choose one from the list.")
+	s = frappe.get_single("PMC Settings")
+	if model.startswith("gemini"):
+		return GEMINI, s.get_password("gemini_api_key", raise_exception=False), model, None
+	return CLAUDE, s.get_password("anthropic_api_key", raise_exception=False), model, s.ai_effort or "high"
+
+
+@frappe.whitelist()
+def sketch_models():
+	"""The AI models the Sketch to 3D page offers, best first; available = its API key is in PMC Settings."""
+	_require_modeller()
+	return [{**m, "available": bool(_settings_for(m["id"])[1])} for m in SKETCH_MODELS]
+
+
 @frappe.whitelist(methods=["POST"])
-def start_reading(drawing_ids, hint=None):
-	"""Queue a reading of these PMC Drawing records; returns {readingId}. hint: what the engineer wants modelled."""
+def start_reading(drawing_ids, hint=None, model=None):
+	"""Queue a reading of these PMC Drawing records; returns {readingId}.
+
+	hint: what the engineer wants modelled; model: one of SKETCH_MODELS, else the AI chosen in PMC Settings.
+	"""
 	_require_modeller()
 	ids = _parse(drawing_ids) or []
 	if not ids:
@@ -99,7 +137,7 @@ def start_reading(drawing_ids, hint=None):
 	for name in ids:
 		if not frappe.db.exists("PMC Drawing", name):
 			_throw("A drawing is no longer on the server. Upload it again.")
-	provider, key, _model, _effort = _settings()
+	provider, key, _model, _effort = _settings_for(model)
 	if not key:
 		_throw(
 			f"AI reading is not set up on this server. An administrator enters the {provider} API key in PMC Settings."
@@ -115,6 +153,7 @@ def start_reading(drawing_ids, hint=None):
 		drawing_ids=ids,
 		user=frappe.session.user,
 		hint=(hint or "").strip()[:300] or None,
+		model=model or None,
 	)
 	return {"readingId": reading_id}
 
@@ -290,13 +329,13 @@ def _error_message(e):
 	return str(e)
 
 
-def run_reading(reading_id, drawing_ids, user, hint=None):
+def run_reading(reading_id, drawing_ids, user, hint=None, model=None):
 	"""Background job: read the drawings and store the result for get_reading()."""
 	started = time.time()
 	cache = _cache()
 	cache.set_value(_key(reading_id), {"status": "running", "user": user}, expires_in_sec=RESULT_TTL)
 	try:
-		provider, key, model, effort = _settings()
+		provider, key, model, effort = _settings_for(model)
 		content = _content_blocks(drawing_ids, hint)
 		if provider == GEMINI:
 			reading, used_model, tokens_in, tokens_out = _read_with_gemini(key, model, content)

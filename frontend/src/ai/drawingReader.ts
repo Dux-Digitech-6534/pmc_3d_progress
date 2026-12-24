@@ -5,8 +5,7 @@
 // api.anthropic.com. Anyone who can open this browser profile can use it — do not save a key on a
 // shared computer. In ERPNext this call must move to the server so the key never reaches a browser.
 
-import Anthropic from '@anthropic-ai/sdk';
-import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
+import type { Anthropic as AnthropicTypes } from '@anthropic-ai/sdk';
 import { DrawingReadingSchema, type DrawingReading } from './drawingSchema';
 
 export const AI_MODEL = 'claude-opus-5-5';
@@ -110,7 +109,12 @@ export async function prepareImage(blob: Blob): Promise<{ data: string; mediaTyp
 }
 
 /** Human-readable message for any failure of the AI call. */
+// Loaded only when Claude is called from this browser, so the server build does not carry the SDK.
+let sdk: typeof import('@anthropic-ai/sdk') | null = null;
+
 export function aiErrorMessage(e: unknown): string {
+  if (!sdk) return e instanceof Error ? e.message : String(e);
+  const { Anthropic } = sdk;
   if (e instanceof Anthropic.APIUserAbortError) return 'Cancelled.';
   if (e instanceof Anthropic.AuthenticationError) return 'The API key was rejected. Check that it is a valid Anthropic API key (it starts with "sk-ant-").';
   if (e instanceof Anthropic.PermissionDeniedError) return 'This API key is not allowed to use this model. Check the key\'s workspace and permissions in the Anthropic Console.';
@@ -127,7 +131,7 @@ export async function readDrawingsWithAI(files: DrawingInput[], apiKey: string, 
   if (!files.length) throw new Error('Upload at least one drawing first.');
   if (!apiKey.trim()) throw new Error('Enter your Anthropic API key first.');
 
-  const content: Anthropic.Beta.Messages.BetaContentBlockParam[] = [];
+  const content: AnthropicTypes.Beta.Messages.BetaContentBlockParam[] = [];
   let bytes = 0;
   for (const f of files) {
     if (f.kind === 'pdf') {
@@ -145,7 +149,9 @@ export async function readDrawingsWithAI(files: DrawingInput[], apiKey: string, 
   }
   content.push({ type: 'text', text: userText(hint) });
 
-  const client = new Anthropic({ apiKey: apiKey.trim(), dangerouslyAllowBrowser: true, maxRetries: 2 });
+  sdk = await import('@anthropic-ai/sdk');
+  const { betaZodOutputFormat } = await import('@anthropic-ai/sdk/helpers/beta/zod');
+  const client = new sdk.Anthropic({ apiKey: apiKey.trim(), dangerouslyAllowBrowser: true, maxRetries: 2 });
   const response = await client.beta.messages.parse(
     {
       model: AI_MODEL,

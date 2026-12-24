@@ -66,6 +66,16 @@ export function openModelInBuilder(model: ModelRecord): boolean {
   }
 }
 
+/** Open a form filled elsewhere (Sketch to 3D) in the Model Builder. */
+export function openSpecInBuilder(spec: BuilderSpec): boolean {
+  try {
+    localStorage.setItem(DRAFT_KEY, JSON.stringify(withDefaults(spec)));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Open the Model Builder on a blank form (new project): no project, so no old drawings either. */
 export function startBlankBuilder() {
   try {
@@ -95,7 +105,7 @@ const readDraft = (): BuilderSpec | null => {
 };
 
 /** R01 → R02, P3 → P4; anything else gets "-2". */
-const nextRevision = (rev: string) => {
+export const nextRevision = (rev: string) => {
   const m = /^(.*?)(\d+)$/.exec(rev);
   return m ? m[1] + String(Number(m[2]) + 1).padStart(m[2].length, '0') : `${rev}-2`;
 };
@@ -713,15 +723,18 @@ export function ModelBuilder() {
 
         {/* ---------------- right: form ---------------- */}
         <div className="builder-form">
-          <AiReaderCard
-            drawings={drawings}
-            spec={spec}
-            onApply={(next) => {
-              setXText(formatSpans(next.xSpans));
-              setYText(formatSpans(next.ySpans));
-              setSpec(next);
-            }}
-          />
+          {/* on the server the AI reads on the Sketch to 3D page */}
+          {!IS_FRAPPE && (
+            <AiReaderCard
+              drawings={drawings}
+              spec={spec}
+              onApply={(next) => {
+                setXText(formatSpans(next.xSpans));
+                setYText(formatSpans(next.ySpans));
+                setSpec(next);
+              }}
+            />
+          )}
           <section className="card">
             <h2 className="card-title">1 · Project and model</h2>
             <div className="form-grid">
@@ -2449,14 +2462,14 @@ function NS({ value, onChange, label, width = 90 }: { value: number; onChange: (
 }
 
 /** Number input in mm; an empty box is NaN so validation can report it. Kept outside the page so it keeps focus. */
-function N({ value, onChange, label, width = 90 }: { value: number; onChange: (n: number) => void; label?: string; width?: number }) {
+export function N({ value, onChange, label, width = 90 }: { value: number; onChange: (n: number) => void; label?: string; width?: number }) {
   return (
     <input type="number" min={0} step="any" value={Number.isFinite(value) ? value : ''} onChange={(e) => onChange(e.target.value === '' ? NaN : Number(e.target.value))} aria-label={label} style={{ width }} />
   );
 }
 
 /** Shows one stored drawing: PDFs in the browser's own PDF viewer, images with zoom. */
-function DrawingView({ meta }: { meta: DrawingMeta }) {
+export function DrawingView({ meta }: { meta: DrawingMeta }) {
   const [url, setUrl] = useState<string | null>(null);
   const [missing, setMissing] = useState(false);
   // null = fit: the whole drawing visible in the panel. A number = width as a share of the panel.

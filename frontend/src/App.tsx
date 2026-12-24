@@ -11,6 +11,7 @@ import { ModelBuilder } from './pages/ModelBuilder';
 import { MaterialVariation } from './pages/MaterialVariation';
 import { ModelRegister } from './pages/ModelRegister';
 import { Projects } from './pages/Projects';
+import { SketchTo3D } from './pages/SketchTo3D';
 import { Reports } from './pages/Reports';
 import { Planning } from './pages/Planning';
 import { Workspace } from './pages/Workspace';
@@ -28,6 +29,7 @@ const NAV: { page: Page; label: string; icon: string }[] = [
   { page: 'reports', label: 'Reports', icon: 'M5 20V10M10 20V4M15 20v-7M20 20v-4' },
   { page: 'models', label: '3D + BOQ Upload', icon: 'M12 16V4M7 9l5-5 5 5M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3' },
   // drawing → model with AI: only for local work; on the server the 3D + BOQ is uploaded
+  { page: 'sketch', label: 'Sketch to 3D', icon: 'M3 21l3-1 11-11-2-2L4 18zM14 5l2-2 4 4-2 2M13 21h8M17 17v4' },
   ...(IS_FRAPPE ? [] : [{ page: 'builder' as Page, label: 'Model Builder', icon: 'M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4' }]),
 ];
 
@@ -50,13 +52,17 @@ export default function App() {
 
 function Shell() {
   const { page, go, projects, projectId, setProjectId, role, setRole, data, repo, notify, toasts, dismissToast, setSelection, loading, refresh, session, sessionError, canPlan, hasErp } = useApp();
-  const NAV_SHOWN = NAV.filter((n) => (n.page !== 'planning' || canPlan) && (n.page !== 'variation' || hasErp));
+  // on trial: only on a site that has it switched on, for the roles that may create a model
+  const canSketch = IS_FRAPPE && !!session?.sketchTo3d && session.roles.some((r) => r === 'site-engineer' || r === 'pmc-reviewer');
+  const NAV_SHOWN = NAV.filter((n) => (n.page !== 'planning' || canPlan) && (n.page !== 'variation' || hasErp) && (n.page !== 'sketch' || canSketch));
   const TABS = tabsFor();
+  // the builder opens on the server only from the Sketch to 3D page ("Change everything")
+  const canBuild = !IS_FRAPPE || canSketch;
   // Planning hidden (no right, or a phone): a saved "planning" page opens the Dashboard instead (once the user is known)
   useEffect(() => {
     const phone = !!window.matchMedia?.('(max-width: 760px)').matches;
-    if (((page === 'planning' && (!canPlan || phone)) || (page === 'variation' && !hasErp)) && (!IS_FRAPPE || session)) go('dashboard');
-  }, [page, canPlan, hasErp, session, go]);
+    if (((page === 'planning' && (!canPlan || phone)) || (page === 'variation' && !hasErp) || (page === 'sketch' && !canSketch) || (page === 'builder' && !canBuild)) && (!IS_FRAPPE || session)) go('dashboard');
+  }, [page, canPlan, hasErp, canSketch, canBuild, session, go]);
   // Frappe: only the roles this user has; locally the full demo role switch.
   const roleOptions = IS_FRAPPE ? (session?.roles ?? []) : (Object.keys(ROLE_LABELS) as Role[]);
   const noAccess = IS_FRAPPE && (!!sessionError || (session !== null && session.roles.length === 0));
@@ -71,7 +77,7 @@ function Shell() {
     window.scrollTo(0, 0);
   }, [page]);
   // No project yet: every page except the ones that create a model shows the welcome screen.
-  const empty = !loading && projects.length === 0 && page !== 'builder' && page !== 'models';
+  const empty = !loading && projects.length === 0 && page !== 'builder' && page !== 'models' && page !== 'sketch';
 
   return (
     // phones: the bottom tab bar is there with or without a project (without one its pages show the welcome)
@@ -236,7 +242,8 @@ function Shell() {
           {!noAccess && !empty && page === 'dpr' && <DprList />}
           {!noAccess && !empty && page === 'reports' && <Reports />}
           {!noAccess && !empty && page === 'planning' && canPlan && <Planning />}
-          {!noAccess && page === 'builder' && !IS_FRAPPE && <ModelBuilder />}
+          {!noAccess && page === 'builder' && canBuild && <ModelBuilder />}
+          {!noAccess && page === 'sketch' && canSketch && <SketchTo3D />}
           {!noAccess && page === 'models' && <ModelRegister />}
         </main>
       </div>

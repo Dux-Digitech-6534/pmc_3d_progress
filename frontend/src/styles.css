@@ -5525,3 +5525,119 @@ input[type='radio'] {
 .wd-lift-parts {
   justify-content: center;
 }
+
+/* ---------- Sketch to 3D ---------- */
+.sketch-top,
+.sketch-bottom {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+  gap: 16px;
+  align-items: start;
+}
+.sketch > * + * {
+  margin-top: 16px;
+}
+.sketch-files {
+  list-style: none;
+  margin: 0 0 10px;
+  padding: 0;
+}
+.sketch-files li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.sketch-files .link {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sketch-files .link.on {
+  font-weight: 600;
+}
+.sketch-models {
+  border: 0;
+  margin: 0 0 10px;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.sketch-models legend {
+  padding: 0;
+  margin-bottom: 6px;
+}
+.sketch-models label {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  cursor: pointer;
+}
+.sketch-models label.off {
+  color: var(--muted);
+  cursor: default;
+}
+.sketch-hint,
+.sketch-form label {
+  display: grid;
+  gap: 4px;
+  margin-bottom: 10px;
+}
+.sketch-hint input,
+.sketch-form input,
+.sketch-form select {
+  width: 100%;
+}
+.sketch-wait {
+  margin: 10px 0 0;
+  color: var(--teal);
+  font-variant-numeric: tabular-nums;
+}
+.sketch-panes {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.sketch-compare .view-tabs {
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+.sketch-pane {
+  position: relative;
+  height: min(62vh, 620px);
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.sketch-pane > .empty {
+  margin: auto;
+}
+.sketch-3d {
+  background: #eef2f6;
+}
+.sketch-conf {
+  font-weight: 600;
+  margin: 0 0 10px;
+}
+.sketch-conf-high {
+  color: var(--green);
+}
+.sketch-conf-medium {
+  color: var(--amber);
+}
+.sketch-conf-low {
+  color: var(--red);
+}
+.sketch-sizes {
+  margin-bottom: 12px;
+}
+@media (max-width: 760px) {
+  .sketch-panes {
+    grid-template-columns: 1fr;
+  }
+  .sketch-pane {
+    height: 46vh;
+  }
+}

@@ -310,13 +310,15 @@ def get_session():
 	"""Who is using the page and which PMC roles they may act as."""
 	if frappe.session.user == "Guest":
 		frappe.throw("Please log in.", frappe.AuthenticationError)
-	from pmc_3d_progress.ai import is_configured  # ai imports this module
+	from pmc_3d_progress.ai import is_configured, sketch_enabled  # ai imports this module
 
 	return {
 		"user": frappe.session.user,
 		"fullName": get_fullname(frappe.session.user),
 		"roles": _user_roles(),
 		"aiConfigured": is_configured(),
+		# the "Sketch to 3D" page (on trial, switched on per site)
+		"sketchTo3d": sketch_enabled(),
 		# a site without ERPNext (a client not on the ERP) has no Material Request / Material Variation
 		"erp": "erpnext" in frappe.get_installed_apps(),
 	}
