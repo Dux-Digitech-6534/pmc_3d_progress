@@ -30,12 +30,14 @@ SKETCH_MODELS = [
 	{"id": "gemini-3.5-flash", "label": "Gemini 3.5 Flash", "note": "Nearly as accurate, about 30 seconds"},
 	{"id": "gemini-helium", "label": "Gemini Helium", "note": "Accurate, 1 to 4 minutes"},
 	{"id": "gemini-4-hydrogen", "label": "Gemini 4 Hydrogen", "note": "Accurate, sometimes busy"},
-	{"id": "gemini-3.8-flash", "label": "Gemini 3.8 Flash", "note": "Often busy, can take 4 minutes or more"},
 	{"id": "claude-opus-5-6", "label": "Claude Opus 5.6", "note": "Not tested yet"},
 	{"id": "claude-sonnet-5-6", "label": "Claude Sonnet 5.6", "note": "Not tested yet"},
 ]
 MAX_REQUEST_BYTES = 30 * 1024 * 1024  # API request limit is 32 MB; keep headroom
 MAX_GEMINI_REQUEST_BYTES = 19 * 1024 * 1024  # Gemini inline data limit is 20 MB per request
+# The background worker is shared with the other sites of the server: a stuck reading must not hold it for long.
+GEMINI_TIMEOUT = 270  # seconds; the slowest good answer in our test took 234
+JOB_TIMEOUT = 480
 RETRY_SECONDS = (10, 30)
 MAX_IMAGE_EDGE = 2400  # px — enough to read dimension text; bigger images are scaled down
 MAX_IMAGE_BYTES = int(3.5 * 1024 * 1024)
@@ -147,7 +149,7 @@ def start_reading(drawing_ids, hint=None, model=None):
 	frappe.enqueue(
 		"pmc_3d_progress.ai.run_reading",
 		queue="long",
-		timeout=900,
+		timeout=JOB_TIMEOUT,
 		enqueue_after_commit=True,
 		reading_id=reading_id,
 		drawing_ids=ids,
@@ -268,7 +270,7 @@ def _read_with_gemini(key, model, blocks):
 				f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
 				headers={"Content-Type": "application/json", "x-goog-api-key": key},
 				json=payload,
-				timeout=600,
+				timeout=GEMINI_TIMEOUT,
 			)
 		except requests.Timeout:
 			raise GeminiError("The AI took too long to answer. Try again, or upload a smaller / clearer drawing.")
