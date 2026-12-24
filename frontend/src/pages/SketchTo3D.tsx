@@ -7,6 +7,7 @@ import { ConfirmDialog, EmptyState, ErrorList, PageHeader } from '../components/
 import { DRAWING_ACCEPT, deleteDrawing, reassignDrawings, saveDrawing, type DrawingMeta } from '../data/drawingStore';
 import { errorMessages } from '../data/repository';
 import { blankSpec, buildModel, headerErrors, kindOf, type BuilderSpec } from '../domain/modelBuilder';
+import { compareSpecs, type OtherValue } from '../domain/compareSpecs';
 import type { ElementRecord, ModelRecord } from '../domain/types';
 import { TYPE_COLORS } from '../lib/colors';
 import { downloadText } from '../lib/download';
@@ -80,6 +81,20 @@ const CONFIDENCE = { high: 'Sketch is clear', medium: 'Partly clear — check th
 /** The app says sunshade everywhere; the AI and the builder may still say chhajja. */
 const plain = (t: string) => t.replace(/chhajja/gi, 'sunshade');
 const metres = (v: number) => (v / 1000).toFixed(2);
+
+/** Under a size the other AI read differently: what it read. */
+function Differs({ values }: { values?: OtherValue[] }) {
+  if (!values) return null;
+  return (
+    <div className="sketch-differs">
+      {values.map((v) => (
+        <div key={v.label}>
+          {v.label}: {v.value}
+        </div>
+      ))}
+    </div>
+  );
+}
 
 export function SketchTo3D() {
   const { repo, projects, projectId, setProjectId, refresh, notify, go, role } = useApp();
@@ -181,6 +196,11 @@ export function SketchTo3D() {
   }, [reading]);
 
   const result = draft.results.find((x) => x.id === draft.active) ?? null;
+  // sizes the other AIs read differently, marked in step 3
+  const diff = useMemo(() => {
+    const others = draft.results.filter((x) => x.id !== result?.id);
+    return result && others.length ? compareSpecs(result.spec, others) : null;
+  }, [result, draft.results]);
   const drawing = draft.drawings.find((d) => d.id === current) ?? draft.drawings[0] ?? null;
 
   // names and revision come from step 4, not from the AI
@@ -329,6 +349,7 @@ export function SketchTo3D() {
   const spec = result?.spec;
   const kind = spec ? kindOf(spec) : 'building';
   const s = built?.summary;
+  const marked = (key: string) => (diff?.rows[key] ? 'differs' : undefined);
 
   return (
     <div className="page page-wide sketch">
@@ -423,7 +444,7 @@ export function SketchTo3D() {
           ) : (
             <>
               <fieldset className="sketch-models" disabled={reading || starting}>
-                <legend className="small muted">Choose more than one to compare their results</legend>
+                <legend className="small muted">Tick two: the sizes they read differently are marked for you to check</legend>
                 {models.map((m) => (
                   <label key={m.id} className={m.available ? '' : 'off'}>
                     <input
@@ -492,6 +513,20 @@ export function SketchTo3D() {
           <section className="card">
             <h2 className="card-title">3 · Check the sizes</h2>
             <p className={`sketch-conf sketch-conf-${result.confidence}`}>{CONFIDENCE[result.confidence]}</p>
+            {diff && (
+              <div className={`alert ${diff.count ? 'alert-warn' : 'alert-success'} sketch-diff`} role="status">
+                <strong>{diff.count ? `The AIs differ in ${diff.count} place${diff.count > 1 ? 's' : ''}. Look ${diff.count > 1 ? 'them' : 'it'} up on the sketch.` : 'The AIs read the same sizes.'}</strong>
+                <div>{diff.count ? 'Sizes are marked in the tables below. If another AI is right, choose its tab above the 3D.' : 'Still compare the main sizes with the sketch.'}</div>
+                {diff.notes.length > 0 && (
+                  <ul>
+                    {diff.notes.map((n, i) => (
+                      <li key={i}>{n[0].toUpperCase() + n.slice(1)}</li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+            {reading && <p className="small muted">{draft.pending.map((p) => p.label).join(' and ')} not finished yet. Its differences are marked here when it is.</p>}
             {(result.assumptions.length > 0 || result.notes.length > 0) && (
               <div className="alert alert-warn">
                 <strong>Not on the sketch, or not certain. Please confirm:</strong>
@@ -511,25 +546,28 @@ export function SketchTo3D() {
                   </tr>
                 </thead>
                 <tbody>
-                  <tr>
+                  <tr className={marked('roofLevel')}>
                     <td>{kind === 'boundary' ? 'Wall top above ground' : 'Roof height above ground'}</td>
                     <td>
                       <N label="Roof height" value={spec.roofLevel} onChange={(roofLevel) => setSpec({ roofLevel })} />
+                      <Differs values={diff?.rows.roofLevel} />
                     </td>
                   </tr>
-                  <tr>
+                  <tr className={marked('foundationDepth')}>
                     <td>Foundation depth</td>
                     <td>
                       <N label="Foundation depth" value={spec.foundationDepth} onChange={(foundationDepth) => setSpec({ foundationDepth })} />
+                      <Differs values={diff?.rows.foundationDepth} />
                     </td>
                   </tr>
                   {spec.columnTypes.map((c, i) => {
                     const set = (p: object) => setSpec({ columnTypes: spec.columnTypes.map((x, k) => (k === i ? { ...x, ...p } : x)) });
                     return (
-                      <tr key={`c${i}`}>
+                      <tr key={`c${i}`} className={marked(`column:${i}`)}>
                         <td>Column {c.code}</td>
                         <td>
                           <N label={`Column ${c.code} width`} width={70} value={c.w} onChange={(w) => set({ w })} /> × <N label={`Column ${c.code} depth`} width={70} value={c.d} onChange={(d) => set({ d })} />
+                          <Differs values={diff?.rows[`column:${i}`]} />
                         </td>
                       </tr>
                     );
@@ -537,11 +575,12 @@ export function SketchTo3D() {
                   {spec.footingTypes.map((f, i) => {
                     const set = (p: object) => setSpec({ footingTypes: spec.footingTypes.map((x, k) => (k === i ? { ...x, ...p } : x)) });
                     return (
-                      <tr key={`f${i}`}>
+                      <tr key={`f${i}`} className={marked(`footing:${i}`)}>
                         <td>Footing {f.code}</td>
                         <td>
                           <N label={`Footing ${f.code} length`} width={70} value={f.w} onChange={(w) => set({ w })} /> × <N label={`Footing ${f.code} width`} width={70} value={f.d} onChange={(d) => set({ d })} /> ×{' '}
                           <N label={`Footing ${f.code} thickness`} width={70} value={f.t} onChange={(t) => set({ t })} />
+                          <Differs values={diff?.rows[`footing:${i}`]} />
                         </td>
                       </tr>
                     );
@@ -549,27 +588,30 @@ export function SketchTo3D() {
                   {(['plinthBeam', 'roofBeam'] as const)
                     .filter((k) => spec[k].enabled)
                     .map((k) => (
-                      <tr key={k}>
+                      <tr key={k} className={marked(k)}>
                         <td>{k === 'plinthBeam' ? 'Plinth beam' : kind === 'boundary' ? 'Top beam' : 'Roof beam'}</td>
                         <td>
                           <N label={`${k} width`} width={70} value={spec[k].w} onChange={(w) => setSpec({ [k]: { ...spec[k], w } })} /> ×{' '}
                           <N label={`${k} depth`} width={70} value={spec[k].h} onChange={(h) => setSpec({ [k]: { ...spec[k], h } })} />
+                          <Differs values={diff?.rows[k]} />
                         </td>
                       </tr>
                     ))}
                   {spec.slab.enabled && (
-                    <tr>
+                    <tr className={marked('slab')}>
                       <td>Slab thickness</td>
                       <td>
                         <N label="Slab thickness" value={spec.slab.t} onChange={(t) => setSpec({ slab: { ...spec.slab, t } })} />
+                        <Differs values={diff?.rows.slab} />
                       </td>
                     </tr>
                   )}
                   {spec.walls.enabled && (
-                    <tr>
+                    <tr className={marked('walls')}>
                       <td>Wall thickness</td>
                       <td>
                         <N label="Wall thickness" value={spec.walls.t} onChange={(t) => setSpec({ walls: { ...spec.walls, t } })} />
+                        <Differs values={diff?.rows.walls} />
                       </td>
                     </tr>
                   )}
@@ -587,13 +629,14 @@ export function SketchTo3D() {
                 <tbody>
                   {[{ name: 'Ground floor', rooms: spec.rooms ?? [] }, ...(spec.upperFloors ?? [])].flatMap((fl, i) =>
                     fl.rooms.map((rm, k) => (
-                      <tr key={`${i}-${k}`}>
+                      <tr key={`${i}-${k}`} className={marked(`room:${i}:${k}`)}>
                         <td>
                           {rm.name}
                           {(spec.upperFloors?.length ?? 0) > 0 && <span className="muted small"> · {fl.name}</span>}
                         </td>
                         <td>
                           {metres(rm.w)} × {metres(rm.d)}
+                          <Differs values={diff?.rows[`room:${i}:${k}`]} />
                         </td>
                       </tr>
                     )),

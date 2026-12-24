@@ -5633,6 +5633,22 @@ input[type='radio'] {
 .sketch-sizes {
   margin-bottom: 12px;
 }
+/* the message changes while a size is typed: keep its height, so the box does not move */
+.sketch-diff {
+  min-height: 74px;
+}
+.sketch-sizes tr.differs td {
+  background: #fff4d6;
+}
+.sketch-sizes tr.differs td:first-child {
+  box-shadow: inset 3px 0 0 var(--amber);
+}
+.sketch-differs {
+  margin-top: 4px;
+  color: var(--amber);
+  font-weight: 600;
+  font-size: 12px;
+}
 @media (max-width: 760px) {
   .sketch-panes {
     grid-template-columns: 1fr;
