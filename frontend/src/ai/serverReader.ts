@@ -15,6 +15,7 @@ interface ReadingState {
   model?: string;
   inputTokens?: number;
   outputTokens?: number;
+  seconds?: number;
 }
 
 const wait = (ms: number, signal?: AbortSignal) =>
@@ -33,8 +34,8 @@ export async function startReading(drawingIds: string[], hint?: string, model?: 
   return readingId;
 }
 
-/** Wait for a queued reading. A few lost requests in a row (phone asleep, weak network) do not end the wait. */
-export async function waitForReading(readingId: string, signal?: AbortSignal, started = Date.now()): Promise<DrawingReadResult> {
+/** Wait for a queued reading; onRunning = its turn has come (the server reads one at a time). A few lost requests in a row (phone asleep, weak network) do not end the wait. */
+export async function waitForReading(readingId: string, signal?: AbortSignal, started = Date.now(), onRunning?: () => void): Promise<DrawingReadResult> {
   let lost = 0;
   while (Date.now() - started < GIVE_UP_MS) {
     await wait(POLL_MS, signal);
@@ -46,11 +47,12 @@ export async function waitForReading(readingId: string, signal?: AbortSignal, st
       if (++lost >= 5) throw e;
       continue;
     }
+    if (state.status === 'running') onRunning?.();
     if (state.status === 'error') throw new Error(state.error ?? 'The drawing was not read.');
     if (state.status === 'done') {
       const parsed = DrawingReadingSchema.safeParse(withReadingDefaults(state.reading));
       if (!parsed.success) throw new Error('The AI answer could not be read as model data. Try again.');
-      return { reading: parsed.data, model: state.model ?? '', inputTokens: state.inputTokens ?? 0, outputTokens: state.outputTokens ?? 0 };
+      return { reading: parsed.data, model: state.model ?? '', inputTokens: state.inputTokens ?? 0, outputTokens: state.outputTokens ?? 0, seconds: state.seconds };
     }
   }
   throw new Error('The AI reading is taking too long. Check that the server background workers are running, then try again.');

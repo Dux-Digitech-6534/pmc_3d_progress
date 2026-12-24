@@ -269,6 +269,19 @@ describe('open spaces, balconies, terraces, mumty, stair opening, chhajjas, plan
     expect(built({ mumty: { enabled: false, h: 2440 } }).document!.elements.some((e) => e.code.startsWith('MT-'))).toBe(false);
   });
 
+  it('puts a door between a room and its balcony / terrace in the wall they share, without a warning', () => {
+    const h = house();
+    const first = h.upperFloors![0];
+    const door = { type: 'door' as const, width: 900, height: 2100, sill: 0 };
+    const res = built({
+      upperFloors: [{ ...first, roomOpenings: [{ ...door, x: 3350, y: -200, between: ['Bed room', 'Balcony'] }, { ...door, x: 4650, y: 3800, between: ['Bed room', 'Terrace'] }] }],
+    });
+    expect(res.warnings.filter((w) => /no room named|share no wall/.test(w))).toEqual([]);
+    const depth = els(res).filter((e) => e.code.startsWith('1F-D')).map((e) => e.geometry.position[2]);
+    expect(depth).toHaveLength(2);
+    expect(depth[0] - depth[1]).toBeCloseTo(3.6, 1); // front wall and back wall of the bed room
+  });
+
   it('leaves the slab open over the stair (slab per room) and keeps one slab when there is no stair', () => {
     const res = built();
     const gfSlabs = els(res).filter((e) => e.code.startsWith('SL-RF'));

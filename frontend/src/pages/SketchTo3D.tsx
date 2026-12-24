@@ -3,7 +3,7 @@ import { listSketchModels, startReading, waitForReading, type SketchModel } from
 import { readingToSpec } from '../ai/drawingSchema';
 import { MaterialTable } from '../components/MaterialTable';
 import { ModelViewer } from '../components/ModelViewer';
-import { EmptyState, ErrorList, PageHeader } from '../components/ui';
+import { ConfirmDialog, EmptyState, ErrorList, PageHeader } from '../components/ui';
 import { DRAWING_ACCEPT, deleteDrawing, reassignDrawings, saveDrawing, type DrawingMeta } from '../data/drawingStore';
 import { errorMessages } from '../data/repository';
 import { blankSpec, buildModel, headerErrors, kindOf, type BuilderSpec } from '../domain/modelBuilder';
@@ -12,6 +12,7 @@ import { TYPE_COLORS } from '../lib/colors';
 import { downloadText } from '../lib/download';
 import { useApp } from '../state/AppContext';
 import { DrawingView, N, nextRevision, openSpecInBuilder } from './ModelBuilder';
+import { SKETCH_DRAFT_KEY } from './sketchDraft';
 
 /**
  * Sketch to 3D: photo or PDF of a sketch → the AI reads the sizes → the 3D is shown next to the
@@ -33,6 +34,8 @@ interface Pending {
   id: string;
   label: string;
   startedAt: number;
+  /** Its turn has come: when the AI started on it. */
+  runningAt?: number;
 }
 interface Draft {
   /** Drawings are kept on the server under this id until the model is saved in its project. */
@@ -45,7 +48,6 @@ interface Draft {
   project: { existing: string; id: string; name: string };
 }
 
-const KEY = 'pmc3d.v1.sketch';
 const freshDraft = (): Draft => ({
   draftId: `SKETCH-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`.toUpperCase(),
   drawings: [],
@@ -57,7 +59,7 @@ const freshDraft = (): Draft => ({
 });
 function readDraft(): Draft {
   try {
-    const d = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Draft | null;
+    const d = JSON.parse(localStorage.getItem(SKETCH_DRAFT_KEY) ?? 'null') as Draft | null;
     if (d?.draftId && Array.isArray(d.results)) return { ...freshDraft(), ...d };
   } catch {
     /* unreadable: start fresh */
@@ -75,6 +77,8 @@ export const projectIdFrom = (name: string) =>
     .replace(/-+$/, '');
 
 const CONFIDENCE = { high: 'Sketch is clear', medium: 'Partly clear — check the sizes', low: 'Not clear — check every size' };
+/** The app says sunshade everywhere; the AI and the builder may still say chhajja. */
+const plain = (t: string) => t.replace(/chhajja/gi, 'sunshade');
 const metres = (v: number) => (v / 1000).toFixed(2);
 
 export function SketchTo3D() {
@@ -92,12 +96,13 @@ export function SketchTo3D() {
   const [saveErrors, setSaveErrors] = useState<string[]>([]);
   const [saved, setSaved] = useState<ModelRecord | null>(null);
   const [now, setNow] = useState(Date.now());
+  const [confirmClear, setConfirmClear] = useState(false);
   const inFlight = useRef(false);
 
   const patch = (f: (d: Draft) => Partial<Draft>) => setDraft((d) => ({ ...d, ...f(d) }));
   useEffect(() => {
     try {
-      localStorage.setItem(KEY, JSON.stringify(draft));
+      localStorage.setItem(SKETCH_DRAFT_KEY, JSON.stringify(draft));
     } catch {
       /* storage blocked or full: only not remembered after a reload */
     }
@@ -124,7 +129,11 @@ export function SketchTo3D() {
       if (following.current.has(p.id)) continue;
       const abort = new AbortController();
       following.current.set(p.id, abort);
-      waitForReading(p.id, abort.signal, p.startedAt)
+      waitForReading(p.id, abort.signal, p.startedAt, () =>
+        setDraft((d) =>
+          d.pending.some((x) => x.id === p.id && !x.runningAt) ? { ...d, pending: d.pending.map((x) => (x.id === p.id ? { ...x, runningAt: Date.now() } : x)) } : d,
+        ),
+      )
         .then((res) => {
           const { spec, notes } = readingToSpec(res.reading, blankSpec());
           const result: Result = {
@@ -134,7 +143,7 @@ export function SketchTo3D() {
             assumptions: res.reading.assumptions,
             notes,
             confidence: res.reading.confidence,
-            seconds: Math.round((Date.now() - p.startedAt) / 1000),
+            seconds: res.seconds ?? Math.round((Date.now() - p.startedAt) / 1000),
           };
           // saved or started again meanwhile: the late answer does not belong to the new sketch
           setDraft((d) => !d.pending.some((x) => x.id === p.id) ? d : ({
@@ -331,20 +340,31 @@ export function SketchTo3D() {
             <button
               className="btn"
               disabled={reading || saving || uploading}
-              onClick={() => {
-                // the uploaded sketches of a draft that is thrown away are deleted too
-                for (const d of draft.drawings) void deleteDrawing(d.id).catch(() => {});
-                setDraft(freshDraft());
-                setSaved(null);
-                setReadErrors([]);
-                setSaveErrors([]);
-              }}
+              onClick={() => setConfirmClear(true)}
             >
               Start again
             </button>
           )
         }
       />
+
+      {confirmClear && (
+        <ConfirmDialog
+          title="Start again?"
+          danger
+          confirmLabel="Delete sketch and 3D"
+          message={<p>The uploaded sketch and the 3D made from it are deleted. 3D already saved to a project is not changed.</p>}
+          onCancel={() => setConfirmClear(false)}
+          onConfirm={() => {
+            for (const d of draft.drawings) void deleteDrawing(d.id).catch(() => {});
+            setDraft(freshDraft());
+            setSaved(null);
+            setReadErrors([]);
+            setSaveErrors([]);
+            setConfirmClear(false);
+          }}
+        />
+      )}
 
       {saved && (
         <div className="alert alert-success">
@@ -427,7 +447,7 @@ export function SketchTo3D() {
               </button>
               {draft.pending.map((p) => (
                 <p key={p.id} className="small sketch-wait" role="status">
-                  {p.label}: reading the sketch, {Math.max(0, Math.round((now - p.startedAt) / 1000))} s
+                  {p.runningAt ? `${p.label}: reading the sketch, ${Math.max(0, Math.round((now - p.runningAt) / 1000))} s` : `${p.label}: waiting for its turn`}
                 </p>
               ))}
             </>
@@ -472,13 +492,12 @@ export function SketchTo3D() {
           <section className="card">
             <h2 className="card-title">3 · Check the sizes</h2>
             <p className={`sketch-conf sketch-conf-${result.confidence}`}>{CONFIDENCE[result.confidence]}</p>
-            <ErrorList title="Correct these to build the 3D" errors={built.errors} />
-            {(result.assumptions.length > 0 || result.notes.length > 0 || built.warnings.length > 0) && (
+            {(result.assumptions.length > 0 || result.notes.length > 0) && (
               <div className="alert alert-warn">
                 <strong>Not on the sketch, or not certain. Please confirm:</strong>
                 <ul>
-                  {[...result.assumptions, ...result.notes, ...built.warnings].map((a, i) => (
-                    <li key={i}>{a}</li>
+                  {[...result.assumptions, ...result.notes].map((a, i) => (
+                    <li key={i}>{plain(a)}</li>
                   ))}
                 </ul>
               </div>
@@ -587,10 +606,22 @@ export function SketchTo3D() {
                 {spec.xSpans.length + spec.ySpans.length} spacings between pillars, {metres([...spec.xSpans, ...spec.ySpans].reduce((a, b) => a + b, 0))} m in all.
               </p>
             )}
+            {/* below the sizes, so the box being typed in does not move */}
+            <ErrorList title="Correct these to build the 3D" errors={built.errors} />
+            {built.warnings.length > 0 && (
+              <div className="alert alert-warn">
+                <strong>Check on the 3D:</strong>
+                <ul>
+                  {built.warnings.map((a, i) => (
+                    <li key={i}>{plain(a)}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
             <button
               className="btn"
               onClick={() => {
-                if (finalSpec && openSpecInBuilder(finalSpec)) go('builder');
+                if (finalSpec && openSpecInBuilder(finalSpec, draft.draftId)) go('builder');
                 else notify('This browser does not allow saving the form.', 'error');
               }}
             >

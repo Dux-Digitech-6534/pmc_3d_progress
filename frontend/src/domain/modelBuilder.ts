@@ -1423,7 +1423,8 @@ function buildRooms(spec: BuilderSpec, errors: string[], warnings: string[]): Bu
     const outside = [...frameRects, ...kinds[k].balcony.map(rectOf)];
     const named = (n: string) => {
       const key = n.trim().toLowerCase();
-      return kinds[k].frame.find((rm) => rm.name.trim().toLowerCase() === key);
+      // balconies and terraces too: a door may open onto them
+      return fl.rooms.find((rm) => !tooSmall(rm) && rm.name.trim().toLowerCase() === key);
     };
     /**
      * The wall an opening goes in when it says which two spaces it joins: a piece on the edge both

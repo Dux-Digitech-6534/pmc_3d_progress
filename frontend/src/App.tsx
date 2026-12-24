@@ -75,6 +75,7 @@ function Shell() {
   // a new page opens at its top (phones scroll the whole window)
   useEffect(() => {
     window.scrollTo(0, 0);
+    document.querySelector('.content')?.scrollTo(0, 0);
   }, [page]);
   // No project yet: every page except the ones that create a model shows the welcome screen.
   const empty = !loading && projects.length === 0 && page !== 'builder' && page !== 'models' && page !== 'sketch';

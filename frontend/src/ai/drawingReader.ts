@@ -42,6 +42,8 @@ export interface DrawingReadResult {
   model: string;
   inputTokens: number;
   outputTokens: number;
+  /** Time the AI took, without waiting in the queue (server readings). */
+  seconds?: number;
 }
 
 const MAX_REQUEST_BYTES = 30 * 1024 * 1024; // API request limit is 32 MB; keep headroom for JSON

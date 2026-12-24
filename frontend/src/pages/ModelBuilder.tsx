@@ -51,8 +51,18 @@ import { ELEMENT_TYPES, PLANNING_STATUSES, VIEW_GROUPS, viewGroupOf, type Elemen
 import { TYPE_COLORS } from '../lib/colors';
 import { downloadText } from '../lib/download';
 import { useApp } from '../state/AppContext';
+import { clearSketchDraft } from './sketchDraft';
 
 const DRAFT_KEY = 'pmc3d.v1.builder';
+/** Sketch to 3D: the id its uploaded sketches are kept under until the model is created. */
+const SKETCH_KEY = 'pmc3d.v1.builderSketch';
+const readSketchId = () => {
+  try {
+    return localStorage.getItem(SKETCH_KEY);
+  } catch {
+    return null;
+  }
+};
 
 /** Open a submitted planning in the Model Builder to correct it (same revision, so it replaces the submission). */
 export function openModelInBuilder(model: ModelRecord): boolean {
@@ -67,8 +77,9 @@ export function openModelInBuilder(model: ModelRecord): boolean {
 }
 
 /** Open a form filled elsewhere (Sketch to 3D) in the Model Builder. */
-export function openSpecInBuilder(spec: BuilderSpec): boolean {
+export function openSpecInBuilder(spec: BuilderSpec, sketchId: string): boolean {
   try {
+    localStorage.setItem(SKETCH_KEY, sketchId);
     localStorage.setItem(DRAFT_KEY, JSON.stringify(withDefaults(spec)));
     return true;
   } catch {
@@ -126,6 +137,15 @@ export function ModelBuilder() {
   const [created, setCreated] = useState<ModelRecord | null>(null);
   const [removeDrawing, setRemoveDrawing] = useState<DrawingMeta | null>(null);
   const [resetSignal, setResetSignal] = useState(0);
+  const [sketchId, setSketchId] = useState(readSketchId);
+  const dropSketch = () => {
+    setSketchId(null);
+    try {
+      localStorage.removeItem(SKETCH_KEY);
+    } catch {
+      /* storage blocked: nothing was stored */
+    }
+  };
   // Left panel (sticky, always on screen): drawing and live 3D preview, side by side with the form.
   const [view, setView] = useState<'split' | 'drawing' | '3d'>('split');
   // Full screen: the left panel covers the whole screen, drawing and 3D side by side.
@@ -176,8 +196,9 @@ export function ModelBuilder() {
   const drawingsToken = useRef(0);
   const reloadDrawings = () => {
     const token = ++drawingsToken.current;
-    void listDrawings(spec.projectId.trim())
-      .then((list) => {
+    void Promise.all([sketchId ? listDrawings(sketchId) : [], listDrawings(spec.projectId.trim())])
+      .then(([sketch, own]) => {
+        const list = [...sketch, ...own];
         if (token !== drawingsToken.current) return;
         setDrawings(list);
         setCurrent((c) => (c && list.some((d) => d.id === c) ? c : (list[0]?.id ?? null)));
@@ -187,7 +208,7 @@ export function ModelBuilder() {
   useEffect(() => {
     const t = setTimeout(reloadDrawings, 250); // wait until the user stops typing the project ID
     return () => clearTimeout(t);
-  }, [spec.projectId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [spec.projectId, sketchId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const nx = spec.xSpans.length + 1;
   const ny = spec.ySpans.length + 1;
@@ -366,6 +387,7 @@ export function ModelBuilder() {
   }
 
   function startFrom(pid: string) {
+    if (pid) dropSketch(); // another form: the sketch stays on the Sketch to 3D page
     if (pid === '__new__') {
       const fresh = blankSpec();
       setXText(formatSpans(fresh.xSpans));
@@ -443,6 +465,11 @@ export function ModelBuilder() {
       });
       if (out.ok && out.record) {
         setCreated(out.record);
+        if (sketchId) {
+          await reassignDrawings(sketchId, out.record.projectId).catch((e) => setUploadErrors(errorMessages(e)));
+          dropSketch();
+          clearSketchDraft();
+        }
         notify(
           out.record.status === 'Pending Approval'
             ? `${out.record.name} ${out.record.revision} sent to the PMC for approval — it becomes the 3D model once approved.`
