@@ -50,6 +50,8 @@ interface Draft {
   results: Result[];
   pending: Pending[];
   active: string | null;
+  /** Results of the reading before the running one: shown until the first new result is there, so a failed "Read again" loses nothing. */
+  old?: string[];
   project: { existing: string; id: string; name: string };
 }
 
@@ -172,8 +174,9 @@ export function SketchTo3D() {
           setDraft((d) => !d.pending.some((x) => x.id === p.id) ? d : ({
             ...d,
             pending: d.pending.filter((x) => x.id !== p.id),
-            results: [...d.results.filter((x) => x.id !== p.id), result],
-            active: d.active ?? p.id,
+            results: [...d.results.filter((x) => x.id !== p.id && !d.old?.includes(x.id)), result],
+            active: d.active && !d.old?.includes(d.active) ? d.active : p.id,
+            old: [],
             project: d.project.existing || d.project.name ? d.project : { existing: '', name: spec.projectName, id: projectIdFrom(spec.projectName) },
           }));
         })
@@ -312,8 +315,7 @@ export function SketchTo3D() {
       }
     }
     setNow(Date.now());
-    // a new reading replaces the results shown
-    if (queued.length) patch(() => ({ pending: queued, results: [], active: null }));
+    if (queued.length) patch((d) => ({ pending: queued, old: d.results.map((x) => x.id) }));
     setReadErrors(errs);
     setStarting(false);
   }
