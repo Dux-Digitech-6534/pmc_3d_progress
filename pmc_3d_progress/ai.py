@@ -11,6 +11,7 @@ frontend/tests/aiSchema.test.ts; the page turns it into the Model Builder form.
 """
 
 import base64
+import hashlib
 import io
 import json
 import pathlib
@@ -85,6 +86,10 @@ def _key(reading_id):
 	return f"pmc3d:ai-reading:{reading_id}"
 
 
+def _stop_key(group):
+	return f"pmc3d:ai-stop:{group}"
+
+
 def _settings():
 	"""(provider, key, model, effort) of the provider chosen in PMC Settings; key is None if not set."""
 	s = frappe.get_single("PMC Settings")
@@ -121,16 +126,22 @@ def _settings_for(model=None):
 
 @frappe.whitelist()
 def sketch_models():
-	"""The AI models the Sketch to 3D page offers, best first; available = its API key is in PMC Settings."""
+	"""The AI models the Sketch to 3D page offers, best first; available = its API key is in PMC Settings,
+	limit = {message, seconds} while its free requests of the day are used up."""
 	_require_modeller()
-	return [{**m, "available": bool(_settings_for(m["id"])[1])} for m in SKETCH_MODELS]
+	out = []
+	for m in SKETCH_MODELS:
+		key = _settings_for(m["id"])[1]
+		out.append({**m, "available": bool(key), "limit": _known_limit(m["id"], key) if key else None})
+	return out
 
 
 @frappe.whitelist(methods=["POST"])
-def start_reading(drawing_ids, hint=None, model=None):
+def start_reading(drawing_ids, hint=None, model=None, group=None):
 	"""Queue a reading of these PMC Drawing records; returns {readingId}.
 
 	hint: what the engineer wants modelled; model: one of SKETCH_MODELS, else the AI chosen in PMC Settings.
+	group: the same text for readings started together: when one AI is out of requests, the rest are not sent.
 	"""
 	_require_modeller()
 	ids = _parse(drawing_ids) or []
@@ -144,6 +155,9 @@ def start_reading(drawing_ids, hint=None, model=None):
 		_throw(
 			f"AI reading is not set up on this server. An administrator enters the {provider} API key in PMC Settings."
 		)
+	limit = _known_limit(_model, key)
+	if limit:
+		_throw(limit["message"])
 	reading_id = frappe.generate_hash(length=16)
 	_cache().set_value(_key(reading_id), {"status": "queued", "user": frappe.session.user}, expires_in_sec=RESULT_TTL)
 	frappe.enqueue(
@@ -156,13 +170,24 @@ def start_reading(drawing_ids, hint=None, model=None):
 		user=frappe.session.user,
 		hint=(hint or "").strip()[:300] or None,
 		model=model or None,
+		group=f"{frappe.session.user}:{str(group)[:40]}" if group else None,
 	)
 	return {"readingId": reading_id}
 
 
+@frappe.whitelist(methods=["POST"])
+def cancel_readings(reading_ids):
+	"""Readings nobody waits for any more: one still in the queue is not sent to the AI."""
+	_require_modeller()
+	for reading_id in (_parse(reading_ids) or [])[:20]:
+		state = _cache().get_value(_key(str(reading_id)))
+		if state and state.get("user") == frappe.session.user and state.get("status") == "queued":
+			_cache().set_value(_key(str(reading_id)), {**state, "status": "cancelled"}, expires_in_sec=RESULT_TTL)
+
+
 @frappe.whitelist()
 def get_reading(reading_id):
-	"""{status: queued|running|done|error, reading?, error?, model?, inputTokens?, outputTokens?, seconds?}"""
+	"""{status: queued|running|done|error|cancelled, limit?: the AI is out of requests for today, reading?, error?, model?, inputTokens?, outputTokens?, seconds?}"""
 	state = _cache().get_value(_key(reading_id))
 	if not state or state.get("user") != frappe.session.user:
 		_throw("This AI reading was not found or has expired. Start it again.", frappe.DoesNotExistError)
@@ -215,6 +240,14 @@ class GeminiError(Exception):
 	"""A failed Gemini call, already in plain words for the engineer."""
 
 
+class DailyLimitError(GeminiError):
+	"""The free requests of this AI are used up for today."""
+
+	def __init__(self, limit, seconds):
+		self.seconds = seconds
+		super().__init__(_daily_limit_message(limit, seconds))
+
+
 def _gemini_parts(blocks):
 	"""Claude content blocks → Gemini parts (same drawings, same prompt)."""
 	parts = []
@@ -259,7 +292,25 @@ def _daily_limit_message(limit, seconds):
 		at = now + timedelta(seconds=seconds + 59)  # shown in whole minutes, never too early
 		clock = at.strftime("%I:%M %p").lstrip("0").lower()
 		msg += f" It opens again {'today' if at.date() == now.date() else 'tomorrow'} at {clock}."
-	return msg + " Until then choose another AI."
+	return msg
+
+
+def _limit_key(model, key):
+	"""Per API key, so that a new key in PMC Settings starts without the old one's limit."""
+	return f"pmc3d:ai-limit:{model}:{hashlib.sha256((key or '').encode()).hexdigest()[:12]}"
+
+
+def _remember_limit(model, key, e):
+	seconds = int(e.seconds) + 60 if e.seconds else 3600
+	_cache().set_value(_limit_key(model, key), {"message": str(e), "until": time.time() + seconds}, expires_in_sec=seconds)
+
+
+def _known_limit(model, key):
+	"""{message, seconds left} when this AI is known to be out of requests, so that nothing is started or used up in vain."""
+	state = _cache().get_value(_limit_key(model, key))
+	if not state or state["until"] <= time.time():
+		return None
+	return {"message": state["message"], "seconds": round(state["until"] - time.time())}
 
 
 def _gemini_http_message(status, api_message):
@@ -310,7 +361,7 @@ def _read_with_gemini(key, model, blocks):
 			body = {}
 		daily = _daily_limit(body) if res.status_code == 429 else None
 		if daily:
-			raise GeminiError(_daily_limit_message(*daily))  # trying again today is no use
+			raise DailyLimitError(*daily)  # trying again today is no use
 		if res.status_code not in (429, 500, 503):
 			break
 	if not res.ok:
@@ -362,10 +413,14 @@ def _error_message(e):
 	return str(e)
 
 
-def run_reading(reading_id, drawing_ids, user, hint=None, model=None):
+def run_reading(reading_id, drawing_ids, user, hint=None, model=None, group=None):
 	"""Background job: read the drawings and store the result for get_reading()."""
 	started = time.time()
 	cache = _cache()
+	if group and cache.get_value(_stop_key(group)):
+		cache.set_value(_key(reading_id), {"status": "cancelled", "user": user}, expires_in_sec=RESULT_TTL)
+	if (cache.get_value(_key(reading_id)) or {}).get("status") == "cancelled":
+		return
 	cache.set_value(_key(reading_id), {"status": "running", "user": user}, expires_in_sec=RESULT_TTL)
 	try:
 		provider, key, model, effort = _settings_for(model)
@@ -413,6 +468,11 @@ def run_reading(reading_id, drawing_ids, user, hint=None, model=None):
 			"outputTokens": response.usage.output_tokens,
 			"seconds": round(time.time() - started),
 		}
+	except DailyLimitError as e:
+		_remember_limit(model, key, e)
+		if group:
+			cache.set_value(_stop_key(group), 1, expires_in_sec=RESULT_TTL)
+		state = {"status": "error", "user": user, "error": str(e), "limit": True}
 	except Exception as e:
 		frappe.log_error(title="PMC 3D Progress: AI drawing reading failed")
 		state = {"status": "error", "user": user, "error": _error_message(e)}

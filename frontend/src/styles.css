@@ -5572,6 +5572,9 @@ input[type='radio'] {
   align-items: baseline;
   cursor: pointer;
 }
+.sketch-limit {
+  color: var(--red);
+}
 .sketch-models label.off {
   color: var(--muted);
   cursor: default;
@@ -5722,4 +5725,8 @@ input[type='radio'] {
   .sketch-app .builder-pane-3d > .pane-tag {
     display: none;
   }
+}
+.sketch-ready {
+  margin: 10px 0 0;
+  color: var(--green);
 }

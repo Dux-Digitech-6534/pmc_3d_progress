@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { listSketchModels, startReading, waitForReading, type SketchModel } from '../ai/serverReader';
+import { AiLimitError, AiStoppedError, cancelReadings, listSketchModels, startReading, waitForReading, type SketchModel } from '../ai/serverReader';
 import { readingToSpec } from '../ai/drawingSchema';
 import { IS_SKETCH_PAGE } from '../config';
 import { MaterialTable } from '../components/MaterialTable';
@@ -50,8 +50,11 @@ interface Draft {
   results: Result[];
   pending: Pending[];
   active: string | null;
-  /** Results of the reading before the running one: shown until the first new result is there, so a failed "Read again" loses nothing. */
-  old?: string[];
+  /**
+   * Results of the running reading, shown together when every AI is ready. Until then the earlier
+   * results stay: a failed "Read again" loses nothing, and no 3D is made when an AI is out of requests.
+   */
+  fresh?: Result[];
   project: { existing: string; id: string; name: string };
 }
 
@@ -102,6 +105,23 @@ function Differs({ values }: { values?: OtherValue[] }) {
   );
 }
 
+/** One AI is ready (or failed, without a result). When it was the last one, the new results replace the old. */
+function settle(d: Draft, id: string, result?: Result): Draft {
+  if (!d.pending.some((x) => x.id === id)) return d; // saved, stopped or started again meanwhile
+  const pending = d.pending.filter((x) => x.id !== id);
+  const fresh = [...(d.fresh ?? []), ...(result ? [result] : [])];
+  if (pending.length || !fresh.length) return { ...d, pending, fresh: pending.length ? fresh : [] };
+  const name = fresh[0].spec.projectName;
+  return {
+    ...d,
+    pending,
+    fresh: [],
+    results: fresh,
+    active: fresh[0].id,
+    project: d.project.existing || d.project.name ? d.project : { existing: '', name, id: projectIdFrom(name) },
+  };
+}
+
 export function SketchTo3D() {
   const { repo, projects, projectId, setProjectId, refresh, notify, go, role } = useApp();
   const [draft, setDraft] = useState<Draft>(readDraft);
@@ -119,6 +139,8 @@ export function SketchTo3D() {
   const [now, setNow] = useState(Date.now());
   const [confirmClear, setConfirmClear] = useState(false);
   const inFlight = useRef(false);
+  const latest = useRef(draft);
+  latest.current = draft;
 
   const patch = (f: (d: Draft) => Partial<Draft>) => setDraft((d) => ({ ...d, ...f(d) }));
   useEffect(() => {
@@ -129,18 +151,36 @@ export function SketchTo3D() {
     }
   }, [draft]);
 
-  useEffect(() => {
+  const loadModels = () =>
     listSketchModels()
       .then((list) => {
         setModels(list);
         const first = list.find((m) => m.available);
-        setPicked(first ? [first.id] : []);
+        setPicked((p) => (p.length || !first ? p : [first.id]));
+        return list;
       })
       .catch((e) => {
-        setModels([]);
+        setModels((m) => m ?? []);
         setReadErrors(errorMessages(e));
+        return null;
       });
-  }, []);
+  useEffect(() => void loadModels(), []);
+  // an AI opens again: take its note off without a reload of the page
+  useEffect(() => {
+    const left = (models ?? []).flatMap((m) => (m.limit ? [m.limit.seconds] : []));
+    if (!left.length) return;
+    const t = setTimeout(() => void loadModels(), Math.min(...left, 3600) * 1000 + 2000);
+    return () => clearTimeout(t);
+  }, [models]);
+  /** One of the chosen AIs is out of requests: stop them all, make no 3D from the others. */
+  const [stopped, setStopped] = useState<string[]>([]);
+  const stopAll = (label: string, message: string) => {
+    setStopped([`${label}: ${message}`]);
+    setReadErrors([]);
+    void cancelReadings(latest.current.pending.map((x) => x.id)).catch(() => {});
+    setDraft((d) => ({ ...d, pending: [], fresh: [] }));
+    void loadModels();
+  };
   useEffect(() => {
     if (!IS_SKETCH_PAGE) void repo.listModels().then(setRegister);
   }, [repo, saved]);
@@ -171,18 +211,13 @@ export function SketchTo3D() {
             seconds: res.seconds ?? Math.round((Date.now() - p.startedAt) / 1000),
           };
           // saved or started again meanwhile: the late answer does not belong to the new sketch
-          setDraft((d) => !d.pending.some((x) => x.id === p.id) ? d : ({
-            ...d,
-            pending: d.pending.filter((x) => x.id !== p.id),
-            results: [...d.results.filter((x) => x.id !== p.id && !d.old?.includes(x.id)), result],
-            active: d.active && !d.old?.includes(d.active) ? d.active : p.id,
-            old: [],
-            project: d.project.existing || d.project.name ? d.project : { existing: '', name: spec.projectName, id: projectIdFrom(spec.projectName) },
-          }));
+          setDraft((d) => settle(d, p.id, result));
         })
         .catch((e) => {
           if (abort.signal.aborted) return;
-          patch((d) => ({ pending: d.pending.filter((x) => x.id !== p.id) }));
+          if (e instanceof AiLimitError) return stopAll(p.label, e.message);
+          setDraft((d) => settle(d, p.id));
+          if (e instanceof AiStoppedError) return; // said by the AI that stopped it
           setReadErrors((old) => [...old, `${p.label}: ${errorMessages(e).join(' ')}`]);
         })
         .finally(() => following.current.delete(p.id));
@@ -294,9 +329,18 @@ export function SketchTo3D() {
     if (starting || reading) return;
     setStarting(true);
     setReadErrors([]);
+    setStopped([]);
     setSaved(null);
+    // an AI that is out of requests: nothing is started, so the others do not use up theirs either
+    const out = ((await loadModels()) ?? models ?? []).filter((m) => picked.includes(m.id) && m.limit);
+    if (out.length) {
+      setStopped(out.map((m) => `${m.label}: ${m.limit!.message}`));
+      setStarting(false);
+      return;
+    }
     const errs: string[] = [];
     const queued: Pending[] = [];
+    const group = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
     for (const id of picked) {
       const label = models?.find((m) => m.id === id)?.label ?? id;
       try {
@@ -305,6 +349,7 @@ export function SketchTo3D() {
             draft.drawings.map((d) => d.id),
             draft.hint,
             id,
+            group,
           ),
           model: id,
           label,
@@ -315,7 +360,7 @@ export function SketchTo3D() {
       }
     }
     setNow(Date.now());
-    if (queued.length) patch((d) => ({ pending: queued, old: d.results.map((x) => x.id) }));
+    if (queued.length) patch(() => ({ pending: queued, fresh: [] }));
     setReadErrors(errs);
     setStarting(false);
   }
@@ -392,6 +437,7 @@ export function SketchTo3D() {
             setDraft(freshDraft());
             setSaved(null);
             setReadErrors([]);
+            setStopped([]);
             setSaveErrors([]);
             setConfirmClear(false);
           }}
@@ -465,7 +511,7 @@ export function SketchTo3D() {
                       onChange={(e) => setPicked((x) => (e.target.checked ? [...x, m.id] : x.filter((y) => y !== m.id)))}
                     />
                     <span>
-                      <b>{m.label}</b> <span className="muted small">{m.available ? m.note : 'API key not set'}</span>
+                      <b>{m.label}</b> <span className={m.limit ? 'small sketch-limit' : 'muted small'}>{!m.available ? 'API key not set' : m.limit ? m.limit.message : m.note}</span>
                     </span>
                   </label>
                 ))}
@@ -477,12 +523,28 @@ export function SketchTo3D() {
               <button className={`btn ${draft.results.length ? '' : 'btn-primary'}`} disabled={!draft.drawings.length || !picked.length || reading || starting || uploading} onClick={() => void read()}>
                 {reading || starting ? 'Reading…' : draft.results.length ? 'Read again' : 'Make 3D'}
               </button>
+              {(draft.fresh ?? []).map((x) => (
+                <p key={x.id} className="small sketch-ready">
+                  {x.label}: ready. The 3D is shown when the other AI is ready too.
+                </p>
+              ))}
               {draft.pending.map((p) => (
                 <p key={p.id} className="small sketch-wait" role="status">
                   {p.runningAt ? `${p.label}: reading the sketch, ${Math.max(0, Math.round((now - p.runningAt) / 1000))} s` : `${p.label}: waiting for its turn`}
                 </p>
               ))}
             </>
+          )}
+          {stopped.length > 0 && (
+            <div className="alert alert-error" role="alert">
+              <strong>Stopped. No 3D was made from this reading.</strong>
+              <ul>
+                {stopped.map((t) => (
+                  <li key={t}>{t}</li>
+                ))}
+              </ul>
+              Start again after that time, or untick this AI.
+            </div>
           )}
           <ErrorList title="Not read" errors={readErrors} />
         </section>
@@ -537,7 +599,6 @@ export function SketchTo3D() {
                 )}
               </div>
             )}
-            {reading && <p className="small muted">{draft.pending.map((p) => p.label).join(' and ')} not finished yet. Its differences are marked here when it is.</p>}
             {(result.assumptions.length > 0 || result.notes.length > 0) && (
               <div className="alert alert-warn">
                 <strong>Not on the sketch, or not certain. Please confirm:</strong>

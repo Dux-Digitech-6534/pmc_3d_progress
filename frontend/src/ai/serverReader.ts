@@ -9,7 +9,9 @@ const POLL_MS = 3000;
 const GIVE_UP_MS = 16 * 60 * 1000;
 
 interface ReadingState {
-  status: 'queued' | 'running' | 'done' | 'error';
+  status: 'queued' | 'running' | 'done' | 'error' | 'cancelled';
+  /** With 'error': the free requests of this AI are used up for today. */
+  limit?: boolean;
   reading?: unknown;
   error?: string;
   model?: string;
@@ -17,6 +19,14 @@ interface ReadingState {
   outputTokens?: number;
   seconds?: number;
 }
+
+/** The free requests of this AI are used up for today; the message says when it opens again. */
+export class AiLimitError extends Error {}
+/** Not sent to the AI, because another one of the same start is out of requests. */
+export class AiStoppedError extends Error {}
+
+/** Readings that are no longer wanted: those still in the queue are not sent to the AI. */
+export const cancelReadings = (readingIds: string[]) => call<null>('ai.cancel_readings', { reading_ids: readingIds });
 
 const wait = (ms: number, signal?: AbortSignal) =>
   new Promise<void>((resolve, reject) => {
@@ -27,10 +37,10 @@ const wait = (ms: number, signal?: AbortSignal) =>
     });
   });
 
-/** Queue a reading; it goes on in the background on the server even when the page is closed. model: one of ai.sketch_models. */
-export async function startReading(drawingIds: string[], hint?: string, model?: string): Promise<string> {
+/** Queue a reading; it goes on in the background on the server even when the page is closed. model: one of ai.sketch_models; group: the same for readings started together (one AI out of requests stops them all). */
+export async function startReading(drawingIds: string[], hint?: string, model?: string, group?: string): Promise<string> {
   if (!drawingIds.length) throw new Error('Upload at least one drawing first.');
-  const { readingId } = await call<{ readingId: string }>('ai.start_reading', { drawing_ids: drawingIds, hint: hint?.trim() || null, ...(model ? { model } : {}) });
+  const { readingId } = await call<{ readingId: string }>('ai.start_reading', { drawing_ids: drawingIds, hint: hint?.trim() || null, ...(model ? { model } : {}), ...(group ? { group } : {}) });
   return readingId;
 }
 
@@ -48,6 +58,8 @@ export async function waitForReading(readingId: string, signal?: AbortSignal, st
       continue;
     }
     if (state.status === 'running') onRunning?.();
+    if (state.status === 'cancelled') throw new AiStoppedError('This reading was stopped.');
+    if (state.status === 'error' && state.limit) throw new AiLimitError(state.error ?? 'The free limit of this AI is used up for today.');
     if (state.status === 'error') throw new Error(state.error ?? 'The drawing was not read.');
     if (state.status === 'done') {
       const parsed = DrawingReadingSchema.safeParse(withReadingDefaults(state.reading));
@@ -68,5 +80,7 @@ export interface SketchModel {
   note: string;
   /** Its API key is in PMC Settings. */
   available: boolean;
+  /** Its free requests of the day are used up: until when (seconds from now). */
+  limit?: { message: string; seconds: number } | null;
 }
 export const listSketchModels = () => call<SketchModel[]>('ai.sketch_models', {}, 'GET');
