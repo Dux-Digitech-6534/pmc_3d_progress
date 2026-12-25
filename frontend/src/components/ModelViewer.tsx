@@ -4,6 +4,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { CSS2DObject, CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
 import { wallDims, type ElementGeometry, type ElementRecord, type StairGeometry } from '../domain/types';
 import { SELECTION_COLOR } from '../lib/colors';
+import { slide, targetAtModel, turnAround, wheelFactor, zoomBy, type Bounds } from '../lib/orbit';
 
 export interface ModelViewerProps {
   elements: ElementRecord[];
@@ -41,10 +42,14 @@ interface Ctx {
   root: THREE.Group;
   objects: Map<string, ElementObjects>;
   render: () => void;
+  /** Middle and size of the whole model. */
+  bounds: Bounds | null;
 }
 
 const EDGE_COLOR = new THREE.Color('#1f2a37');
 const SEL = new THREE.Color(SELECTION_COLOR);
+/** Dragging across 600 px turns the model half round. */
+const TURN_PER_PX = Math.PI / 600;
 
 /**
  * Procedural Three.js viewer: one mesh per element, identified ONLY by the stable source
@@ -98,12 +103,12 @@ export function ModelViewer(props: ModelViewerProps) {
     scene.add(root);
 
     const controls = new OrbitControls(camera, renderer.domElement);
-    // free orbit all round (also from below the ground); the wheel zooms towards the mouse, so
-    // pointing at a room and scrolling goes inside it
+    // free orbit all round (also from below the ground). Turning, the wheel and all touches are done below
+    // (lib/orbit); OrbitControls does the panning with the right mouse button.
+    controls.enableRotate = false;
+    controls.enableZoom = false;
+    controls.touches = { ONE: null, TWO: null };
     controls.screenSpacePanning = true;
-    controls.zoomToCursor = true;
-    controls.maxDistance = 200;
-    controls.minDistance = 0.1;
 
     const render = () => {
       renderer.render(scene, camera);
@@ -127,25 +132,82 @@ export function ModelViewer(props: ModelViewerProps) {
     const raycaster = new THREE.Raycaster();
     const ndc = new THREE.Vector2();
     let down: { x: number; y: number } | null = null;
-    const pickAt = (clientX: number, clientY: number): string | null => {
+    const hitAt = (clientX: number, clientY: number) => {
       const rect = renderer.domElement.getBoundingClientRect();
       ndc.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
       raycaster.setFromCamera(ndc, camera);
       const pickable = [...(ctxRef.current?.objects.values() ?? [])].filter((o) => o.mesh.userData.pickable).map((o) => o.mesh);
-      const hit = raycaster.intersectObjects(pickable, false)[0];
-      return hit ? (hit.object.userData.elementId as string) : null;
+      return raycaster.intersectObjects(pickable, false)[0] ?? null;
+    };
+    const pickAt = (clientX: number, clientY: number): string | null => (hitAt(clientX, clientY)?.object.userData.elementId as string | undefined) ?? null;
+    const view = { position: camera.position, target: controls.target };
+    const moved = () => {
+      controls.update();
+      render();
+    };
+    // Left button / one finger: turn around the point that was grabbed, or around the model when empty space was
+    const pointers = new Map<number, { x: number; y: number }>();
+    let turn: { x: number; y: number; pivot: THREE.Vector3; on: boolean } | null = null;
+    const onWheel = (e: WheelEvent) => {
+      const b = ctxRef.current?.bounds;
+      if (!b) return;
+      e.preventDefault();
+      e.stopPropagation(); // not to OrbitControls as well
+      const hit = hitAt(e.clientX, e.clientY);
+      zoomBy(view, b, wheelFactor(e), raycaster.ray.direction.clone(), hit?.distance ?? null);
+      moved();
     };
     const onDown = (e: PointerEvent) => {
       down = { x: e.clientX, y: e.clientY };
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pointers.size > 1) down = null; // two fingers are never a tap
+      turn = null;
+      const b = ctxRef.current?.bounds;
+      if (!b) return;
+      targetAtModel(view, b);
+      if (pointers.size === 1 && e.button === 0 && !e.ctrlKey && !e.metaKey && !e.shiftKey)
+        turn = { x: e.clientX, y: e.clientY, pivot: hitAt(e.clientX, e.clientY)?.point ?? b.center.clone(), on: false };
+    };
+    const onEnd = (e: PointerEvent) => {
+      pointers.delete(e.pointerId);
+      turn = null;
     };
     const onUp = (e: PointerEvent) => {
+      onEnd(e);
       if (!down || e.button !== 0) return;
-      const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
+      const dragged = Math.hypot(e.clientX - down.x, e.clientY - down.y);
       down = null;
-      if (moved > 5) return;
+      if (dragged > 5) return;
       propsRef.current.onPick(pickAt(e.clientX, e.clientY), e.ctrlKey || e.metaKey);
     };
     const onMove = (e: PointerEvent) => {
+      if (pointers.size === 2 && pointers.has(e.pointerId)) {
+        // two fingers: closer / away by their distance, slide by their middle
+        const b = ctxRef.current?.bounds;
+        const pair = () => {
+          const [p, q] = [...pointers.values()];
+          return { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2, d: Math.max(Math.hypot(p.x - q.x, p.y - q.y), 10) };
+        };
+        const was = pair();
+        pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        const is = pair();
+        if (!b) return;
+        const hit = hitAt(is.x, is.y);
+        zoomBy(view, b, was.d / is.d, raycaster.ray.direction.clone(), hit?.distance ?? null);
+        slide(view, is.x - was.x, is.y - was.y, renderer.domElement.clientHeight, camera.fov);
+        moved();
+        return;
+      }
+      if (turn) {
+        const dx = e.clientX - turn.x;
+        const dy = e.clientY - turn.y;
+        if (!turn.on && Math.hypot(dx, dy) < 4) return; // still a click
+        renderer.domElement.style.cursor = 'grabbing';
+        turnAround(view, turn.pivot, -dx * TURN_PER_PX, -dy * TURN_PER_PX);
+        Object.assign(turn, { x: e.clientX, y: e.clientY, on: true });
+        moved();
+        return;
+      }
       if (e.buttons) return;
       const id = pickAt(e.clientX, e.clientY);
       renderer.domElement.style.cursor = id ? 'pointer' : 'grab';
@@ -157,13 +219,16 @@ export function ModelViewer(props: ModelViewerProps) {
     renderer.domElement.addEventListener('pointerup', onUp);
     renderer.domElement.addEventListener('pointermove', onMove);
     renderer.domElement.addEventListener('pointerleave', onLeave);
+    renderer.domElement.addEventListener('pointercancel', onEnd);
+    host.addEventListener('wheel', onWheel, { passive: false, capture: true });
 
-    ctxRef.current = { renderer, labelRenderer, scene, camera, controls, root, objects: new Map(), render };
+    ctxRef.current = { renderer, labelRenderer, scene, camera, controls, root, objects: new Map(), render, bounds: null };
     resize();
 
     if (import.meta.env.DEV) {
       // Debug/test hook: screen position of an element's centre (used for automated click checks).
       (window as unknown as Record<string, unknown>).__pmcViewer = {
+        view,
         /** fy: -0.5 = bottom face, 0 = centre, 0.5 = top face of the element. */
         screenPoint(id: string, fy = 0) {
           const o = ctxRef.current?.objects.get(id);
@@ -182,6 +247,8 @@ export function ModelViewer(props: ModelViewerProps) {
       renderer.domElement.removeEventListener('pointerup', onUp);
       renderer.domElement.removeEventListener('pointermove', onMove);
       renderer.domElement.removeEventListener('pointerleave', onLeave);
+      renderer.domElement.removeEventListener('pointercancel', onEnd);
+      host.removeEventListener('wheel', onWheel, { capture: true });
       ctxRef.current?.objects.forEach(disposeObjects);
       grid.geometry.dispose();
       (grid.material as THREE.Material).dispose();
@@ -226,6 +293,7 @@ export function ModelViewer(props: ModelViewerProps) {
       ctx.root.add(mesh);
       ctx.objects.set(el.id, { mesh, edges, label });
     }
+    ctx.bounds = boundsOf(ctx);
     if (props.frameKey === undefined || framedKey.current !== props.frameKey) {
       frameAll(ctx);
       framedKey.current = props.frameKey;
@@ -296,15 +364,18 @@ const VIEWS: [string, THREE.Vector3Tuple, string][] = [
   ['Below', [0.75, -0.6, 1], 'From below the ground: footings, plinth beams, slab undersides'],
 ];
 
-function frameAll(ctx: Ctx, dir: THREE.Vector3Tuple = VIEWS[0][1]) {
+function boundsOf(ctx: Ctx): Bounds | null {
   const box = new THREE.Box3();
   ctx.objects.forEach((o) => box.expandByObject(o.mesh));
-  if (box.isEmpty()) {
+  return box.isEmpty() ? null : { center: box.getCenter(new THREE.Vector3()), radius: box.getBoundingSphere(new THREE.Sphere()).radius };
+}
+
+function frameAll(ctx: Ctx, dir: THREE.Vector3Tuple = VIEWS[0][1]) {
+  if (!ctx.bounds) {
     ctx.render();
     return;
   }
-  const center = box.getCenter(new THREE.Vector3());
-  const radius = box.getBoundingSphere(new THREE.Sphere()).radius;
+  const { center, radius } = ctx.bounds;
   // Fit the bounding sphere inside the narrower of the vertical / horizontal fields of view.
   const vFov = (ctx.camera.fov * Math.PI) / 180;
   const hFov = 2 * Math.atan(Math.tan(vFov / 2) * ctx.camera.aspect);
