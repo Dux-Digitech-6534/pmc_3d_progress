@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { inModelFamily } from '../domain/progress';
-import { IS_FRAPPE } from '../config';
+import { IS_FRAPPE, IS_SKETCH_PAGE } from '../config';
 import { repository } from '../data/appRepository';
 import { getSession, type SessionInfo } from '../data/frappeRepository';
 import { errorMessages, type PmcRepository } from '../data/repository';
@@ -78,7 +78,7 @@ const writePrefs = (p: UiPrefs) => {
 export function AppProvider({ children }: { children: ReactNode }) {
   const prefs = useMemo(readPrefs, []);
   const [role, setRole] = useState<Role>(prefs.role ?? 'site-engineer');
-  const [page, setPage] = useState<Page>(prefs.page ?? 'workspace');
+  const [page, setPage] = useState<Page>(IS_SKETCH_PAGE ? 'sketch' : (prefs.page ?? 'workspace'));
   const [projects, setProjects] = useState<Project[]>([]);
   const [projectId, setProjectIdState] = useState<string | null>(prefs.projectId ?? null);
   const [data, setData] = useState<ProjectData | null>(null);
@@ -101,7 +101,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
       .catch((e) => setSessionError(errorMessages(e).join(' ')));
   }, []);
 
-  useEffect(() => writePrefs({ role, projectId: projectId ?? undefined, page }), [role, projectId, page]);
+  // the Sketch to 3D page leaves the choices made in PMC Progress (same browser storage) alone
+  useEffect(() => {
+    if (!IS_SKETCH_PAGE) writePrefs({ role, projectId: projectId ?? undefined, page });
+  }, [role, projectId, page]);
 
   const notify = useCallback((text: string, kind: Toast['kind'] = 'success') => {
     const id = Date.now() + Math.random();
@@ -151,7 +154,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   );
 
   useEffect(() => {
-    void load(projectId);
+    if (IS_SKETCH_PAGE) setLoading(false); // it works without projects
+    else void load(projectId);
     // Only on mount; project switches call load explicitly.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

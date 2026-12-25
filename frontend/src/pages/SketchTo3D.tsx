@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { listSketchModels, startReading, waitForReading, type SketchModel } from '../ai/serverReader';
 import { readingToSpec } from '../ai/drawingSchema';
+import { IS_SKETCH_PAGE } from '../config';
 import { MaterialTable } from '../components/MaterialTable';
 import { ModelViewer } from '../components/ModelViewer';
 import { ConfirmDialog, EmptyState, ErrorList, PageHeader } from '../components/ui';
@@ -18,7 +19,8 @@ import { SKETCH_DRAFT_KEY } from './sketchDraft';
 /**
  * Sketch to 3D: photo or PDF of a sketch → the AI reads the sizes → the 3D is shown next to the
  * sketch to check → it is saved as the 3D + BOQ of a project. The full form (every element) is the
- * Model Builder, opened from here with "Change everything".
+ * Model Builder, opened from here with "Change everything". On its own page (/sketch-to-3d) there are
+ * no PMC projects: the 3D is downloaded as a file that 3D + BOQ Upload accepts.
  */
 
 interface Result {
@@ -135,7 +137,9 @@ export function SketchTo3D() {
         setReadErrors(errorMessages(e));
       });
   }, []);
-  useEffect(() => void repo.listModels().then(setRegister), [repo, saved]);
+  useEffect(() => {
+    if (!IS_SKETCH_PAGE) void repo.listModels().then(setRegister);
+  }, [repo, saved]);
 
   // Follow every reading that is running, also one started before the page was closed or reloaded.
   const following = useRef(new Map<string, AbortController>());
@@ -311,7 +315,7 @@ export function SketchTo3D() {
 
   const nameErrors = finalSpec ? headerErrors(finalSpec).filter((e) => /^Project/.test(e)) : [];
   const idTaken = !target && projects.some((p) => p.id.toLowerCase() === draft.project.id.trim().toLowerCase());
-  const canSave = !!built?.document && !built.errors.length && !nameErrors.length && !idTaken && role !== 'owner';
+  const canSave = !!built?.document && !built.errors.length && !nameErrors.length && !idTaken && (IS_SKETCH_PAGE || role !== 'owner');
 
   async function save() {
     if (!canSave || !built?.document || !finalSpec || inFlight.current) return;
@@ -355,7 +359,7 @@ export function SketchTo3D() {
     <div className="page page-wide sketch">
       <PageHeader
         title="Sketch to 3D"
-        subtitle="Upload a photo or PDF of the sketch. The AI reads the sizes and builds the 3D; check it, then save it to a project."
+        subtitle={"Upload a photo or PDF of the sketch. The AI reads the sizes and builds the 3D; check it, then " + (IS_SKETCH_PAGE ? 'download it.' : 'save it to a project.')}
         actions={
           (draft.drawings.length > 0 || draft.results.length > 0) && (
             <button
@@ -374,7 +378,7 @@ export function SketchTo3D() {
           title="Start again?"
           danger
           confirmLabel="Delete sketch and 3D"
-          message={<p>The uploaded sketch and the 3D made from it are deleted. 3D already saved to a project is not changed.</p>}
+          message={<p>The uploaded sketch and the 3D made from it are deleted. {IS_SKETCH_PAGE ? 'Download the 3D first if you need it.' : '3D already saved to a project is not changed.'}</p>}
           onCancel={() => setConfirmClear(false)}
           onConfirm={() => {
             for (const d of draft.drawings) void deleteDrawing(d.id).catch(() => {});
@@ -673,8 +677,9 @@ export function SketchTo3D() {
           </section>
 
           <section className="card">
-            <h2 className="card-title">4 · Save to a project</h2>
+            <h2 className="card-title">{IS_SKETCH_PAGE ? '4 · Quantities and download' : '4 · Save to a project'}</h2>
             <div className="sketch-form">
+              {!IS_SKETCH_PAGE && (
               <label>
                 <span className="small muted">Project</span>
                 <select value={draft.project.existing} onChange={(e) => patch((d) => ({ project: { ...d.project, existing: e.target.value } }))}>
@@ -686,6 +691,7 @@ export function SketchTo3D() {
                   ))}
                 </select>
               </label>
+              )}
               {!target && (
                 <>
                   <label>
@@ -725,17 +731,23 @@ export function SketchTo3D() {
               </>
             )}
             <ErrorList title="Not saved" errors={saveErrors} />
-            {role === 'owner' && <p className="small">A PMC Owner can only view. Choose another role above to save.</p>}
+            {IS_SKETCH_PAGE ? (
+              <p className="small muted">The file holds the 3D and its quantities. To use it in PMC Progress, upload it there in 3D + BOQ Upload.</p>
+            ) : (
+              role === 'owner' && <p className="small">A PMC Owner can only view. Choose another role above to save.</p>
+            )}
             <div className="card-actions">
+              {!IS_SKETCH_PAGE && (
               <button className="btn btn-primary" disabled={!canSave || saving} onClick={() => void save()}>
                 {saving ? 'Saving…' : role === 'pmc-reviewer' ? 'Save 3D to project' : 'Send 3D for approval'}
               </button>
+              )}
               <button
-                className="btn"
+                className={`btn ${IS_SKETCH_PAGE ? 'btn-primary' : ''}`}
                 disabled={!canSave}
                 onClick={() => built.document && downloadText(`${finalSpec!.modelId}-${finalSpec!.revision}.json`, JSON.stringify(built.document, null, 2) + '\n', 'application/json')}
               >
-                Download JSON
+                {IS_SKETCH_PAGE ? 'Download 3D file' : 'Download JSON'}
               </button>
             </div>
           </section>

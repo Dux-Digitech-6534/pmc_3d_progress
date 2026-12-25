@@ -1,8 +1,8 @@
-import { IS_FRAPPE } from '../config';
+import { IS_FRAPPE, IS_SKETCH_PAGE } from '../config';
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AiReaderCard } from '../components/AiReaderCard';
 import { ModelViewer } from '../components/ModelViewer';
-import { ConfirmDialog, ErrorList, PageHeader } from '../components/ui';
+import { ConfirmDialog, EmptyState, ErrorList, PageHeader } from '../components/ui';
 import { MaterialTable } from '../components/MaterialTable';
 import { BAR_DIAS, CONCRETE_GRADES, CONCRETE_MIXES, gradeName, materialsFor, plannedOf, RCC_ELEMENT_TYPES, withNormDefaults, type MaterialNorms } from '../domain/materials';
 import { errorMessages } from '../data/repository';
@@ -51,7 +51,7 @@ import { ELEMENT_TYPES, PLANNING_STATUSES, VIEW_GROUPS, viewGroupOf, type Elemen
 import { TYPE_COLORS } from '../lib/colors';
 import { downloadText } from '../lib/download';
 import { useApp } from '../state/AppContext';
-import { clearSketchDraft } from './sketchDraft';
+import { clearSketchDraft, returnSpecToSketch } from './sketchDraft';
 
 const DRAFT_KEY = 'pmc3d.v1.builder';
 /** Sketch to 3D: the id its uploaded sketches are kept under until the model is created. */
@@ -188,7 +188,7 @@ export function ModelBuilder() {
     });
 
   useEffect(() => {
-    void repo.listModels().then(setModels);
+    if (!IS_SKETCH_PAGE) void repo.listModels().then(setModels);
   }, [repo, created]);
 
   // drawings belong to the project id typed in the form (on the server in Frappe mode, so the
@@ -220,7 +220,7 @@ export function ModelBuilder() {
   // form); "result" — used to create the model — has the missing names as errors.
   const built = useMemo(() => buildModel({ ...withPreviewNames(spec), drawingRefs: drawings.map((d) => d.name) }), [spec, drawings]);
   const result = useMemo(() => {
-    const missing = headerErrors(spec);
+    const missing = IS_SKETCH_PAGE ? [] : headerErrors(spec); // there the names are asked on the sketch page
     return missing.length ? { ...built, errors: [...missing, ...built.errors], document: null } : built;
   }, [built, spec]);
   const preview = useMemo<ElementRecord[]>(
@@ -450,6 +450,12 @@ export function ModelBuilder() {
   const spansPending =
     kind !== 'free' && (!xParsed || !yParsed || xParsed.join(',') !== spec.xSpans.join(',') || yParsed.join(',') !== spec.ySpans.join(','));
 
+  /** Own page of Sketch to 3D: the form is a step of the sketch, so it goes back there instead of creating a model. */
+  function applyChanges() {
+    if (returnSpecToSketch(spec)) go('sketch');
+    else notify('The changes could not be kept: this browser does not allow it, or the sketch was removed in another tab.', 'error');
+  }
+
   async function create() {
     if (!result.document || inFlight.current || spansPending) return;
     inFlight.current = true;
@@ -511,8 +517,19 @@ export function ModelBuilder() {
   return (
     <div className="page page-wide">
       <PageHeader
-        title="Model Builder"
-        subtitle="Upload the project drawing (PDF or image), read the grid and schedules off it, and the 3D model with planned quantities is generated for you."
+        title={IS_SKETCH_PAGE ? 'Change rooms, doors and sizes' : 'Model Builder'}
+        subtitle={
+          IS_SKETCH_PAGE
+            ? 'Everything the AI read from the sketch. The 3D follows each change.'
+            : 'Upload the project drawing (PDF or image), read the grid and schedules off it, and the 3D model with planned quantities is generated for you.'
+        }
+        actions={
+          IS_SKETCH_PAGE && (
+            <button className="btn" onClick={() => go('sketch')}>
+              Back without changes
+            </button>
+          )
+        }
       />
 
       <div className="builder">
@@ -540,10 +557,12 @@ export function ModelBuilder() {
               >
                 {full ? '✕ Exit full screen' : '⛶ Full screen'}
               </button>
+              {!IS_SKETCH_PAGE && (
               <label className={`btn btn-primary btn-small ${busy ? 'disabled' : ''}`}>
                 Upload PDF / image…
                 <input type="file" accept={DRAWING_ACCEPT} multiple hidden disabled={busy} onChange={(e) => { void onFiles(e.target.files); e.target.value = ''; }} />
               </label>
+              )}
             </div>
           </div>
           {uploadErrors.length > 0 && <ErrorList title="Not uploaded" errors={uploadErrors} />}
@@ -558,15 +577,19 @@ export function ModelBuilder() {
                       <button className="link" onClick={() => setCurrent(d.id)} title={`${d.name} · ${(d.size / 1024 / 1024).toFixed(2)} MB`}>
                         {d.kind === 'pdf' ? '📄' : '🖼'} {d.name}
                       </button>
-                      <button className="btn-icon" aria-label={`Remove ${d.name}`} onClick={() => setRemoveDrawing(d)}>
-                        ×
-                      </button>
+                      {!IS_SKETCH_PAGE && (
+                        <button className="btn-icon" aria-label={`Remove ${d.name}`} onClick={() => setRemoveDrawing(d)}>
+                          ×
+                        </button>
+                      )}
                     </span>
                   ))}
                 </div>
               )}
               {cur ? (
                 <DrawingView key={cur.id} meta={cur} />
+              ) : IS_SKETCH_PAGE ? (
+                <EmptyState title="No sketch" />
               ) : (
                 <label className="drawing-drop">
                   <input type="file" accept={DRAWING_ACCEPT} multiple hidden onChange={(e) => { void onFiles(e.target.files); e.target.value = ''; }} />
@@ -741,9 +764,9 @@ export function ModelBuilder() {
               className="btn btn-primary"
               disabled={!result.document || busy || !!existingRevision || spansPending}
               title={existingRevision ? `${spec.modelId} ${spec.revision} already exists — change the revision` : undefined}
-              onClick={() => void create()}
+              onClick={() => (IS_SKETCH_PAGE ? applyChanges() : void create())}
             >
-              {busy ? 'Working…' : createLabel}
+              {IS_SKETCH_PAGE ? 'Use these changes' : busy ? 'Working…' : createLabel}
             </button>
           </div>
         </section>
@@ -762,6 +785,17 @@ export function ModelBuilder() {
               }}
             />
           )}
+          {IS_SKETCH_PAGE ? (
+            <section className="card">
+              <h2 className="card-title">1 · Building</h2>
+              <div className="form-grid">
+                <label>
+                  Building name
+                  <input value={spec.buildingName} onChange={(e) => setSpec({ buildingName: e.target.value })} />
+                </label>
+              </div>
+            </section>
+          ) : (
           <section className="card">
             <h2 className="card-title">1 · Project and model</h2>
             <div className="form-grid">
@@ -840,6 +874,7 @@ export function ModelBuilder() {
               </p>
             )}
           </section>
+          )}
 
 
           {kind === 'free' ? (
@@ -1460,9 +1495,10 @@ export function ModelBuilder() {
               </div>
             )}
             <div className="card-actions">
-              <button className="btn btn-primary" disabled={!result.document || busy || !!existingRevision || spansPending} onClick={() => void create()}>
-                {busy ? 'Working…' : createLabel}
+              <button className="btn btn-primary" disabled={!result.document || busy || !!existingRevision || spansPending} onClick={() => (IS_SKETCH_PAGE ? applyChanges() : void create())}>
+                {IS_SKETCH_PAGE ? 'Use these changes' : busy ? 'Working…' : createLabel}
               </button>
+              {!IS_SKETCH_PAGE && (
               <button
                 className="btn"
                 disabled={!result.document || spansPending}
@@ -1470,10 +1506,13 @@ export function ModelBuilder() {
               >
                 Download JSON
               </button>
+              )}
             </div>
-            <p className="hint">
-              The model is created through the same import as a JSON file: it is validated, gets its own revision in the Model Register, and progress stays tied to that revision.
-            </p>
+            {!IS_SKETCH_PAGE && (
+              <p className="hint">
+                The model is created through the same import as a JSON file: it is validated, gets its own revision in the Model Register, and progress stays tied to that revision.
+              </p>
+            )}
           </section>
         </div>
       </div>

@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { ConfirmDialog, EmptyState } from './components/ui';
 import { PhoneSelectSheet } from './components/PhoneSelectSheet';
-import { IS_FRAPPE } from './config';
+import { Toasts } from './components/Toasts';
+import { IS_FRAPPE, SKETCH_IN_PMC } from './config';
 import { loadDemoData, storageIsPersistent } from './data/appRepository';
 import { errorMessages } from './data/repository';
 import { ROLE_LABELS, type Role } from './domain/types';
@@ -51,9 +52,9 @@ export default function App() {
 }
 
 function Shell() {
-  const { page, go, projects, projectId, setProjectId, role, setRole, data, repo, notify, toasts, dismissToast, setSelection, loading, refresh, session, sessionError, canPlan, hasErp } = useApp();
-  // on trial: only on a site that has it switched on, for the roles that may create a model
-  const canSketch = IS_FRAPPE && !!session?.sketchTo3d && session.roles.some((r) => r === 'site-engineer' || r === 'pmc-reviewer');
+  const { page, go, projects, projectId, setProjectId, role, setRole, data, repo, notify, setSelection, loading, refresh, session, sessionError, canPlan, hasErp } = useApp();
+  // Sketch to 3D is a page of its own (SketchApp) until it is joined to PMC Progress
+  const canSketch = SKETCH_IN_PMC && IS_FRAPPE && !!session?.sketchTo3d && session.roles.some((r) => r === 'site-engineer' || r === 'pmc-reviewer');
   const NAV_SHOWN = NAV.filter((n) => (n.page !== 'planning' || canPlan) && (n.page !== 'variation' || hasErp) && (n.page !== 'sketch' || canSketch));
   const TABS = tabsFor();
   // the builder opens on the server only from the Sketch to 3D page ("Change everything")
@@ -292,16 +293,7 @@ function Shell() {
 
       <PhoneSelectSheet />
 
-      <div className="toasts" aria-live="polite">
-        {toasts.map((t) => (
-          <div key={t.id} className={`toast toast-${t.kind}`} role={t.kind === 'error' ? 'alert' : 'status'}>
-            <span>{t.text}</span>
-            <button className="btn-icon" onClick={() => dismissToast(t.id)} aria-label="Dismiss">
-              ×
-            </button>
-          </div>
-        ))}
-      </div>
+      <Toasts />
 
       {confirmReset && (
         <ConfirmDialog

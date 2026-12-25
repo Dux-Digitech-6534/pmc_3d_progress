@@ -5657,3 +5657,69 @@ input[type='radio'] {
     height: 46vh;
   }
 }
+
+/* ---------- Sketch to 3D as its own page (/sketch-to-3d) ---------- */
+.sketch-app {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+}
+.sketch-app-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: var(--topbar-h);
+  padding: 8px 24px;
+  background: var(--navy);
+}
+.sketch-app-bar .brand-name {
+  white-space: nowrap;
+}
+.sketch-app .page {
+  margin: 0 auto;
+}
+@media (max-width: 760px) {
+  .sketch-app {
+    height: auto;
+    min-height: 100vh;
+  }
+  .sketch-app-bar {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    padding: 8px 14px;
+  }
+  .sketch-app .content {
+    padding-bottom: 24px;
+  }
+  .sketch-app .toasts {
+    bottom: 14px;
+  }
+}
+/* the full form on a phone: one column that never gets wider than the screen */
+@media (max-width: 760px) {
+  .sketch-app .builder {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sketch-app .builder > *,
+  .sketch-app .builder-form > * {
+    min-width: 0;
+  }
+  .sketch-app .builder-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sketch-app .builder-dock {
+    flex-wrap: wrap;
+  }
+}
+@media (max-width: 760px) {
+  .sketch-app .builder-preview-tools {
+    left: 8px;
+    right: 8px;
+    flex-wrap: wrap;
+  }
+  .sketch-app .builder-pane-3d > .pane-tag {
+    display: none;
+  }
+}
