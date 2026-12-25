@@ -35,6 +35,8 @@ interface Result {
 }
 interface Pending {
   id: string;
+  /** The AI asked, e.g. gemini-3.6-flash. */
+  model?: string;
   label: string;
   startedAt: number;
   /** Its turn has come: when the AI started on it. */
@@ -155,9 +157,11 @@ export function SketchTo3D() {
       )
         .then((res) => {
           const { spec, notes } = readingToSpec(res.reading, blankSpec());
+          // Google answers for a retired AI with a newer one: say so, or two results look independent when they are not
+          const other = p.model && res.model && !res.model.startsWith(p.model);
           const result: Result = {
             id: p.id,
-            label: p.label,
+            label: other ? `${p.label} (answered by ${res.model})` : p.label,
             spec,
             assumptions: res.reading.assumptions,
             notes,
@@ -299,6 +303,7 @@ export function SketchTo3D() {
             draft.hint,
             id,
           ),
+          model: id,
           label,
           startedAt: Date.now(),
         });
@@ -448,7 +453,7 @@ export function SketchTo3D() {
           ) : (
             <>
               <fieldset className="sketch-models" disabled={reading || starting}>
-                <legend className="small muted">Tick two: the sizes they read differently are marked for you to check</legend>
+                <legend className="small muted">Tick two (e.g. Gemini 3.6 Flash and Gemini Helium): the sizes they read differently are marked for you to check</legend>
                 {models.map((m) => (
                   <label key={m.id} className={m.available ? '' : 'off'}>
                     <input
@@ -672,7 +677,7 @@ export function SketchTo3D() {
                 else notify('This browser does not allow saving the form.', 'error');
               }}
             >
-              Change rooms, doors and everything else
+              {kind === 'rooms' ? 'Change rooms, doors and everything else' : 'Change spacings and everything else'}
             </button>
           </section>
 

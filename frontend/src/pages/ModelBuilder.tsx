@@ -517,7 +517,7 @@ export function ModelBuilder() {
   return (
     <div className="page page-wide">
       <PageHeader
-        title={IS_SKETCH_PAGE ? 'Change rooms, doors and sizes' : 'Model Builder'}
+        title={IS_SKETCH_PAGE ? (kind === 'rooms' ? 'Change rooms, doors and sizes' : 'Change spacings and sizes') : 'Model Builder'}
         subtitle={
           IS_SKETCH_PAGE
             ? 'Everything the AI read from the sketch. The 3D follows each change.'

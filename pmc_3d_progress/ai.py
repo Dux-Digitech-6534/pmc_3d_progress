@@ -27,8 +27,8 @@ CLAUDE = "Anthropic Claude"
 # Offered on the Sketch to 3D page, best first (test results: docs/SKETCH_AI_TEST.md).
 SKETCH_MODELS = [
 	{"id": "gemini-3.6-flash", "label": "Gemini 3.6 Flash", "note": "Most accurate in our test, about 1 minute"},
-	{"id": "gemini-3.5-flash", "label": "Gemini 3.5 Flash", "note": "Nearly as accurate, about 30 seconds"},
-	{"id": "gemini-helium", "label": "Gemini Helium", "note": "Accurate, 1 to 4 minutes"},
+	# not gemini-3.5-flash: Google retired it and answers with 3.6 Flash, so comparing the two compares nothing
+	{"id": "gemini-helium", "label": "Gemini Helium", "note": "Accurate, 1 to 4 minutes; good second AI to compare with"},
 	{"id": "gemini-4-hydrogen", "label": "Gemini 4 Hydrogen", "note": "Accurate, sometimes busy"},
 	{"id": "claude-opus-5-6", "label": "Claude Opus 5.6", "note": "Not tested yet"},
 	{"id": "claude-sonnet-5-6", "label": "Claude Sonnet 5.6", "note": "Not tested yet"},
@@ -234,6 +234,34 @@ def _gemini_parts(blocks):
 	return parts
 
 
+def _daily_limit(body):
+	"""(limit, seconds until it opens again) when a 429 is about the requests per DAY; None for a per-minute limit."""
+	details = (body.get("error") or {}).get("details") or []
+	day = next((v for d in details for v in d.get("violations") or [] if "PerDay" in (v.get("quotaId") or "")), None)
+	if not day:
+		return None
+	delay = next((d["retryDelay"] for d in details if d.get("retryDelay")), "")
+	try:
+		seconds = float(delay.rstrip("s"))
+	except ValueError:
+		seconds = 0
+	return day.get("quotaValue"), seconds
+
+
+def _daily_limit_message(limit, seconds):
+	from datetime import timedelta
+
+	from frappe.utils import now_datetime
+
+	msg = "Today's free limit of this AI is used up" + (f" ({limit} requests a day)." if limit else ".")
+	if seconds:
+		now = now_datetime()
+		at = now + timedelta(seconds=seconds + 59)  # shown in whole minutes, never too early
+		clock = at.strftime("%I:%M %p").lstrip("0").lower()
+		msg += f" It opens again {'today' if at.date() == now.date() else 'tomorrow'} at {clock}."
+	return msg + " Until then choose another AI."
+
+
 def _gemini_http_message(status, api_message):
 	if status == 400 and "api key" in api_message.lower():
 		return "The Gemini API key in PMC Settings was rejected. Check that it is a valid key from aistudio.google.com."
@@ -242,7 +270,7 @@ def _gemini_http_message(status, api_message):
 	if status == 404:
 		return f"The Gemini model in PMC Settings is not available for this key: {api_message}"
 	if status == 429:
-		return "The free Gemini limit is used up for now (too many requests or tokens). Wait a minute — or until tomorrow for the daily limit — and try again."
+		return "Too many requests to this AI at the moment. Wait a minute and try again, or choose another AI."
 	if status >= 500:
 		return "The Gemini service had a temporary problem. Try again in a moment."
 	return f"Gemini request failed ({status}): {api_message}"
@@ -276,12 +304,15 @@ def _read_with_gemini(key, model, blocks):
 			raise GeminiError("The AI took too long to answer. Try again, or upload a smaller / clearer drawing.")
 		except requests.RequestException:
 			raise GeminiError("The server could not reach generativelanguage.googleapis.com. Check the server's internet access.")
+		try:
+			body = res.json()
+		except ValueError:
+			body = {}
+		daily = _daily_limit(body) if res.status_code == 429 else None
+		if daily:
+			raise GeminiError(_daily_limit_message(*daily))  # trying again today is no use
 		if res.status_code not in (429, 500, 503):
 			break
-	try:
-		body = res.json()
-	except ValueError:
-		body = {}
 	if not res.ok:
 		raise GeminiError(_gemini_http_message(res.status_code, (body.get("error") or {}).get("message") or res.reason))
 	block = (body.get("promptFeedback") or {}).get("blockReason")
