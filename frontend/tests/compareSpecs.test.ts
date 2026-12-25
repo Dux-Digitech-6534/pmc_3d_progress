@@ -59,6 +59,18 @@ describe('compareSpecs', () => {
     ]);
   });
 
+  it('lists a door that is in the right wall but at another place, not one that is a little off', () => {
+    const at = (x: number, y: number) => house({ roomOpenings: [{ ...door, x: 1500, y: 3600, between: ['Kitchen', 'Porch'] }, { ...door, x, y, between: ['Living', 'Porch'] }] });
+    expect(cmp(at(3000, 1800), at(3000, 2100)).count).toBe(0);
+    expect(cmp(at(3000, 1800), at(3000, 2800)).notes).toEqual(['door Living – Porch is 1.0 m away from its place in B.']);
+  });
+
+  it('pairs two equal windows of a room by their place', () => {
+    const win = { type: 'window' as const, width: 1200, height: 1200, sill: 900, between: ['Living', 'outside'] as [string, string] };
+    const [a, b] = [{ ...win, x: 7500, y: 1800 }, { ...win, x: 5000, y: 0 }];
+    expect(cmp(house({ roomOpenings: [a, b] }), house({ roomOpenings: [b, a] })).count).toBe(0);
+  });
+
   it('marks rooms of the same size that changed places, and says when the kinds differ', () => {
     const two = (x1: number, x2: number) => house({ rooms: [{ name: 'Bed', x: x1, y: 0, w: 3000, d: 3000 }, { name: 'Study', x: x2, y: 0, w: 3000, d: 3000 }], roomOpenings: [] });
     expect(cmp(two(0, 3000), two(3000, 0)).rows['room:0:0'][0].value).toBe('same size, in another place');

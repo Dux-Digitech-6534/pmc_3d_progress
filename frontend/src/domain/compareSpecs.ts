@@ -26,6 +26,8 @@ export interface SpecDifferences {
 /** Rounding (9 inch = 228.6 or 230) is not a difference. */
 const PART_TOL = 10;
 const ROOM_TOL = 30;
+/** Doors and windows are seldom dimensioned along their wall: a hand's width is no difference, half a metre is. */
+const PLACE_TOL = 400;
 const NOT_READ = 'not read';
 
 const near = (a: number, b: number, tol: number) => Math.abs(a - b) <= tol;
@@ -51,7 +53,7 @@ const floorsOf = (s: BuilderSpec): Floor[] => {
   // each AI may measure from another corner: count from the corner of the ground floor
   const x0 = all[0].rooms.length ? Math.min(...all[0].rooms.map((r) => r.x)) : 0;
   const y0 = all[0].rooms.length ? Math.min(...all[0].rooms.map((r) => r.y)) : 0;
-  return all.map((f) => ({ ...f, rooms: f.rooms.map((r) => ({ ...r, x: r.x - x0, y: r.y - y0 })) }));
+  return all.map((f) => ({ ...f, rooms: f.rooms.map((r) => ({ ...r, x: r.x - x0, y: r.y - y0 })), openings: f.openings.map((o) => ({ ...o, x: o.x - x0, y: o.y - y0 })) }));
 };
 
 /** For each room of a: the index of the same room in b, by name, else by its place on the plan; -1 = none. */
@@ -69,6 +71,7 @@ function matchRooms(a: Room[], b: Room[]): number[] {
 
 const openingSize = (o: RoomOpening) => `${size(o.width, o.height)}${o.type === 'window' ? `, sill ${Math.round(o.sill)}` : ''}`;
 const openingName = (o: RoomOpening) => `${o.type === 'door' ? 'door' : 'window'}${o.between?.[0] ? ` ${o.between[0]} – ${o.between[1] || 'outside'}` : ''}`;
+const apart = (a: RoomOpening, b: RoomOpening) => Math.hypot(a.x - b.x, a.y - b.y);
 const sameSize = (a: RoomOpening, b: RoomOpening) =>
   near(a.width, b.width, ROOM_TOL) && near(a.height, b.height, ROOM_TOL) && (a.type === 'door' || near(a.sill, b.sill, ROOM_TOL));
 
@@ -172,14 +175,19 @@ export function compareSpecs(spec: BuilderSpec, others: OtherReading[]): SpecDif
       const open = fl.openings.map((op) => ({ op, key: pair(op, mineKey) }));
       const takeOut = (test: (a: (typeof open)[0], b: (typeof left)[0]) => boolean, found?: (a: RoomOpening, b: RoomOpening) => void) => {
         for (const a of [...open]) {
-          const i = left.findIndex((b) => a.op.type === b.op.type && test(a, b));
+          // the nearest one: a room may have two equal windows
+          const i = left.reduce((best, b, k) => (a.op.type === b.op.type && test(a, b) && (best < 0 || apart(a.op, b.op) < apart(a.op, left[best].op)) ? k : best), -1);
           if (i < 0) continue;
           found?.(a.op, left[i].op);
           left.splice(i, 1);
           open.splice(open.indexOf(a), 1);
         }
       };
-      takeOut((a, b) => a.key !== null && a.key === b.key && sameSize(a.op, b.op));
+      takeOut(
+        (a, b) => a.key !== null && a.key === b.key && sameSize(a.op, b.op),
+        // places are compared only when the rooms agree: one wrong room moves everything after it
+        (a, b) => !sizesDiffer && apart(a, b) > PLACE_TOL && note(`${at}${openingName(a)} is ${(apart(a, b) / 1000).toFixed(1)} m away from its place in ${label}.`),
+      );
       takeOut((a, b) => (a.key === null || b.key === null) && sameSize(a.op, b.op));
       takeOut(
         (a, b) => a.key !== null && a.key === b.key,
