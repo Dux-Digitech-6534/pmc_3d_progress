@@ -198,6 +198,10 @@ export function SketchTo3D() {
         ),
       )
         .then((res) => {
+          const { structureKind, rooms, elements, columns, assumptions } = res.reading;
+          // a photo of a person, an animal, a poster …: the AI finds no building in it
+          if (structureKind === 'other' && !rooms.length && !elements.length && !columns.length)
+            throw new Error(`This is not a drawing of a building, so no 3D was made.${assumptions[0] ? ` The AI says: ${assumptions[0]}` : ''}`);
           const { spec, notes } = readingToSpec(res.reading, blankSpec());
           // Google answers for a retired AI with a newer one: say so, or two results look independent when they are not
           const other = p.model && res.model && !res.model.startsWith(p.model);
@@ -234,6 +238,13 @@ export function SketchTo3D() {
       map.clear();
     };
   }, []);
+  /** Stop button: nothing is waited for any more, and the server ends the readings. */
+  const stopReading = () => {
+    const ids = draft.pending.map((p) => p.id);
+    setDraft((d) => ({ ...d, pending: [], fresh: [] }));
+    notify('Reading stopped.', 'info');
+    void cancelReadings(ids).catch((e) => setReadErrors(errorMessages(e)));
+  };
   const reading = draft.pending.length > 0;
   useEffect(() => {
     if (!reading) return;
@@ -523,6 +534,11 @@ export function SketchTo3D() {
               <button className={`btn ${draft.results.length ? '' : 'btn-primary'}`} disabled={!draft.drawings.length || !picked.length || reading || starting || uploading} onClick={() => void read()}>
                 {reading || starting ? 'Reading…' : draft.results.length ? 'Read again' : 'Make 3D'}
               </button>
+              {reading && (
+                <button className="btn sketch-stop" onClick={stopReading}>
+                  Stop
+                </button>
+              )}
               {(draft.fresh ?? []).map((x) => (
                 <p key={x.id} className="small sketch-ready">
                   {x.label}: ready. The 3D is shown when the other AI is ready too.

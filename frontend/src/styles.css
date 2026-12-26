@@ -5726,6 +5726,10 @@ input[type='radio'] {
     display: none;
   }
 }
+.sketch-stop {
+  margin-left: 8px;
+  color: var(--red);
+}
 .sketch-ready {
   margin: 10px 0 0;
   color: var(--green);

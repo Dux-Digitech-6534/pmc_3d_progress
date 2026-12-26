@@ -165,6 +165,7 @@ def start_reading(drawing_ids, hint=None, model=None, group=None):
 		queue="long",
 		timeout=JOB_TIMEOUT,
 		enqueue_after_commit=True,
+		job_id=_job_name(reading_id),  # so that it can be stopped
 		reading_id=reading_id,
 		drawing_ids=ids,
 		user=frappe.session.user,
@@ -177,12 +178,31 @@ def start_reading(drawing_ids, hint=None, model=None, group=None):
 
 @frappe.whitelist(methods=["POST"])
 def cancel_readings(reading_ids):
-	"""Readings nobody waits for any more: one still in the queue is not sent to the AI."""
+	"""Readings nobody waits for any more: one in the queue is not sent to the AI, a running one is ended, which frees
+	the shared worker (the request to the AI is spent all the same)."""
 	_require_modeller()
 	for reading_id in (_parse(reading_ids) or [])[:20]:
 		state = _cache().get_value(_key(str(reading_id)))
-		if state and state.get("user") == frappe.session.user and state.get("status") == "queued":
+		if state and state.get("user") == frappe.session.user and state.get("status") in ("queued", "running"):
 			_cache().set_value(_key(str(reading_id)), {**state, "status": "cancelled"}, expires_in_sec=RESULT_TTL)
+			if state["status"] == "running":
+				_stop_job(str(reading_id))
+
+
+def _job_name(reading_id):
+	return f"pmc3d-reading-{reading_id}"
+
+
+def _stop_job(reading_id):
+	"""End the background job of this one reading; the worker goes on with the next job."""
+	from frappe.utils.background_jobs import create_job_id, get_redis_conn
+	from rq.command import send_stop_job_command
+	from rq.exceptions import InvalidJobOperation, NoSuchJobError
+
+	try:
+		send_stop_job_command(connection=get_redis_conn(), job_id=create_job_id(_job_name(reading_id)))
+	except (InvalidJobOperation, NoSuchJobError):
+		pass  # it has just ended
 
 
 @frappe.whitelist()

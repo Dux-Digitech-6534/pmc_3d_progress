@@ -25,7 +25,7 @@ export class AiLimitError extends Error {}
 /** Not sent to the AI, because another one of the same start is out of requests. */
 export class AiStoppedError extends Error {}
 
-/** Readings that are no longer wanted: those still in the queue are not sent to the AI. */
+/** Readings that are no longer wanted: those in the queue are not sent to the AI, a running one is ended. */
 export const cancelReadings = (readingIds: string[]) => call<null>('ai.cancel_readings', { reading_ids: readingIds });
 
 const wait = (ms: number, signal?: AbortSignal) =>
